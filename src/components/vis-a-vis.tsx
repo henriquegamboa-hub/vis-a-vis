@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowLeftRight, ChevronDown, Moon, Sun } from "lucide-react";
 import {
-  BRAILLE_SIGNS,
+  BRAILLE_TABLES,
   CHORD_KEYS,
   CODE_TO_DOT,
-  dotsForChar,
-  resolveChord,
+  DEFAULT_BRAILLE_TABLE_ID,
+  type BrailleCatalog,
+  type Sign,
 } from "@/lib/braille";
 import { useKeyboardVoice } from "@/lib/use-keyboard-voice";
 import { speakFrench, speechOutputAvailable, stopSpeaking } from "@/lib/voice-browser";
@@ -27,6 +28,7 @@ type Message = {
   at: Date;
 };
 
+/** Ordre d’affichage. Les points viennent de la table choisie. */
 const LETTER_ROWS: (string | null)[][] = [
   ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"],
   ["k", "l", "m", "n", "o", "p", "q", "r", "s", "t"],
@@ -49,12 +51,50 @@ const SIGN_ROWS: (string | null)[][] = [
   ["^", "•", "¦", null, null, null, null, null, null, null],
 ];
 
-const CHART: { label: string; rows: (string | null)[][] }[] = [
-  { label: "Lettres", rows: LETTER_ROWS },
-  { label: "Accents", rows: ACCENT_ROWS },
-  { label: "Chiffres", rows: DIGIT_ROWS },
-  { label: "Signes", rows: SIGN_ROWS },
-];
+/** Signes luxembourgeois absents de la table d’origine. Gardés en dernier pour les repérer. */
+const LUXEMBOURG_ROWS: (string | null)[][] = [["Ë"]];
+
+const PLACED = new Set(
+  [LETTER_ROWS, ACCENT_ROWS, DIGIT_ROWS, SIGN_ROWS, LUXEMBOURG_ROWS]
+    .flat(2)
+    .filter((char): char is string => char !== null),
+);
+
+type ChartSection = { label: string; rows: (string | null)[][] };
+
+function extraRows(signs: Sign[]): (string | null)[][] {
+  const rows: (string | null)[][] = [];
+  for (const entry of signs) {
+    const capital = entry.char.length === 1 && entry.char >= "A" && entry.char <= "Z";
+    if (PLACED.has(entry.char) || capital) continue;
+    const row = rows.at(-1);
+    if (!row || row.length === 10) rows.push([entry.char]);
+    else row.push(entry.char);
+  }
+  return rows;
+}
+
+function chartFor(signs: Sign[]): ChartSection[] {
+  const known = new Set(signs.map((sign) => sign.char));
+  const sections: ChartSection[] = [
+    { label: "Lettres", rows: LETTER_ROWS },
+    { label: "Accents", rows: ACCENT_ROWS },
+    { label: "Chiffres", rows: DIGIT_ROWS },
+    { label: "Signes", rows: SIGN_ROWS },
+    { label: "Luxembourg", rows: LUXEMBOURG_ROWS },
+  ];
+  const visible = sections.filter((section) =>
+    section.rows.some((row) => row.some((char) => char !== null && known.has(char))),
+  );
+  const extras = extraRows(signs);
+  if (extras.length > 0) visible.push({ label: "Autres", rows: extras });
+  return visible;
+}
+
+function tableChoiceLabel(table: BrailleCatalog): string {
+  const twins = BRAILLE_TABLES.filter((entry) => entry.name === table.name).length;
+  return twins > 1 ? `${table.name} (${table.id})` : table.name;
+}
 
 type EncodeMode = "release" | "press" | "toggle-release" | "toggle-button";
 
@@ -96,8 +136,6 @@ function clampFrameWidth(value: number) {
   const min = Math.min(FRAME_MIN, max);
   return Math.round(Math.min(max, Math.max(min, value)));
 }
-
-const SIGN_BY_CHAR = new Map(BRAILLE_SIGNS.map((entry) => [entry.char, entry]));
 
 function trimCells(cells: Cell[]): Cell[] {
   let start = 0;
@@ -161,6 +199,10 @@ export function VisAVis() {
   const [frameWidth, setFrameWidth] = useState(FRAME_DEFAULT);
   const [hearBraille, setHearBraille] = useState(false);
   const [hearKeyboard, setHearKeyboard] = useState(false);
+  const [tableId, setTableId] = useState(DEFAULT_BRAILLE_TABLE_ID);
+  const table = BRAILLE_TABLES.find((entry) => entry.id === tableId) ?? BRAILLE_TABLES[0];
+  const tableRef = useRef(table);
+  tableRef.current = table;
   const [insecureContext, setInsecureContext] = useState(false);
   const [speechNote, setSpeechNote] = useState("");
 
@@ -223,9 +265,9 @@ export function VisAVis() {
   }
 
   function insertFromChart(char: string) {
-    const sign = SIGN_BY_CHAR.get(char);
-    if (!sign) return;
-    insertCells([{ ch: sign.char, dots: sign.dots }]);
+    const dots = tableRef.current.dotsForChar(char);
+    if (!dots || dots.length === 0) return;
+    insertCells([{ ch: char, dots }]);
     brailleRef.current?.focus();
   }
 
@@ -325,7 +367,7 @@ export function VisAVis() {
         added.push({ ch: " ", dots: null });
         continue;
       }
-      added.push({ ch, dots: dotsForChar(ch) });
+      added.push({ ch, dots: tableRef.current.dotsForChar(ch) });
     }
     insertCells(added);
   }
@@ -433,7 +475,7 @@ export function VisAVis() {
   }
 
   function commitChord(dots: number[]) {
-    const hit = resolveChord(dots);
+    const hit = tableRef.current.resolveChord(dots);
     if (hit) {
       setUnknown(false);
       insertCells([{ ch: hit.char, dots: hit.dots }]);
@@ -459,7 +501,7 @@ export function VisAVis() {
 
   function armPress() {
     if (tempoRef.current === 0) {
-      applyProvisional(resolveChord(sortedDots(chordRef.current)));
+      applyProvisional(tableRef.current.resolveChord(sortedDots(chordRef.current)));
       return;
     }
     clearPressTimer();
@@ -596,7 +638,7 @@ export function VisAVis() {
   function encodeToggles() {
     const dots = sortedDots(togglesRef.current);
     if (dots.length === 0) return;
-    const hit = resolveChord(dots);
+    const hit = tableRef.current.resolveChord(dots);
     if (!hit) {
       flashUnknown();
       return;
@@ -829,7 +871,9 @@ export function VisAVis() {
     brailleRef.current?.focus();
   }
 
-  const pending = previewDots.length > 0 ? resolveChord(previewDots) : null;
+  const signByChar = new Map(table.signs.map((sign) => [sign.char, sign]));
+  const chart = chartFor(table.signs);
+  const pending = previewDots.length > 0 ? table.resolveChord(previewDots) : null;
   const tempoLabel = PRESS_TEMPOS.find((entry) => entry.ms === tempo)?.label ?? "Immédiat";
   const keyboardChord = mode === "toggle-button" && previewDots.some((dot) => !toggleDots.includes(dot));
   const status = unknown
@@ -1243,7 +1287,24 @@ export function VisAVis() {
           </section>
         </div>
 
-        <div className={"mt-3 grid gap-2 " + (mode === "press" ? "sm:grid-cols-2" : "")}>
+        <div className={"mt-3 grid gap-2 " + (mode === "press" || BRAILLE_TABLES.length > 1 ? "sm:grid-cols-2" : "")}>
+          {BRAILLE_TABLES.length > 1 ? (
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-xs font-medium tracking-wide text-muted uppercase">Table</span>
+              <select
+                data-testid="braille-table"
+                value={table.id}
+                onChange={(event) => setTableId(event.target.value)}
+                className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
+              >
+                {BRAILLE_TABLES.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {tableChoiceLabel(entry)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <label className="flex min-w-0 flex-col gap-1">
             <span className="text-xs font-medium tracking-wide text-muted uppercase">Mode braille</span>
             <select
@@ -1330,27 +1391,27 @@ export function VisAVis() {
 
         <details className="group border-t border-border">
           <summary className="flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium">
-            Tableau braille, 8 points
+            Table {tableChoiceLabel(table)}
             <ChevronDown className="size-4 text-muted group-open:rotate-180" aria-hidden="true" />
           </summary>
           <div className="flex flex-col gap-4 px-4 pb-4">
-            {CHART.map((section) => (
+            {chart.map((section) => (
               <section key={section.label}>
                 <h3 className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">{section.label}</h3>
                 <div className="grid grid-cols-10 gap-0.5 sm:gap-1">
                   {section.rows.flat().map((char, index) =>
-                    char ? (
+                    char && signByChar.has(char) ? (
                       <button
                         key={`${section.label}-${index}`}
                         type="button"
                         data-chart-char={char}
-                        title={`Points ${SIGN_BY_CHAR.get(char)?.dots.join("-") ?? ""}`}
+                        title={`Points ${signByChar.get(char)?.dots.join("-") ?? ""}`}
                         aria-label={`Insérer ${char}`}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => insertFromChart(char)}
                         className="flex min-w-0 flex-col items-center gap-1 rounded-md border border-border bg-surface py-1 hover:border-accent"
                       >
-                        <DotGrid dots={SIGN_BY_CHAR.get(char)?.dots ?? []} compact />
+                        <DotGrid dots={signByChar.get(char)?.dots ?? []} compact />
                         <span className="font-serif text-sm leading-none">{char}</span>
                       </button>
                     ) : (
