@@ -119,10 +119,9 @@ const PRESS_TEMPOS: { ms: number; label: string }[] = [
   { ms: 1000, label: "1 s" },
 ];
 
-const KEYBOARD_ENTRIES: { id: "keyboard" | "local" | "external"; label: string }[] = [
+const KEYBOARD_ENTRIES: { id: "keyboard" | "local"; label: string }[] = [
   { id: "keyboard", label: "Clavier" },
-  { id: "local", label: "Vocale, sans sortie" },
-  { id: "external", label: "Vocale, externe" },
+  { id: "local", label: "Vocale" },
 ];
 
 /** Mode relâchement : écart fixe entre deux touches d’un même geste. Ni réglable, ni affiché. */
@@ -1126,11 +1125,6 @@ export function VisAVis() {
             {voice.entry === "local" ? (
               <p className="text-xs leading-snug text-muted">
                 Reconnaissance en français, dans l’application. Le modèle se télécharge au premier usage, puis l’audio reste ici. Arrêter transcrit ce qui a été dit.
-              </p>
-            ) : null}
-            {voice.entry === "external" ? (
-              <p className="text-xs leading-snug text-muted">
-                Reconnaissance en français par le navigateur, à partir du micro du système. Le texte s’écrit ici pendant que vous parlez.
               </p>
             ) : null}
             {voice.entry !== "keyboard" ? (
