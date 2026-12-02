@@ -227,9 +227,16 @@ export function resampleTo16k(input: Float32Array, fromRate: number): Float32Arr
   return output;
 }
 
-/** Écarte le silence, sur lequel Whisper invente souvent une phrase. */
-export function isAudible(samples: Float32Array, sampleRate: number): boolean {
-  if (samples.length < sampleRate * 0.25) return false;
+const AUDIBLE_RMS = 0.004;
+/** Silence après la parole avant d’envoyer la phrase au modèle. */
+const PHRASE_SILENCE_MS = 700;
+const PHRASE_MIN_SPEECH_MS = 350;
+/** Une phrase trop longue part quand même, pour ne pas attendre la pause. */
+const PHRASE_MAX_SPEECH_MS = 10_000;
+
+/** Niveau RMS. Les tranches courtes restent mesurables, contrairement à isAudible. */
+export function signalLevel(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
   const step = Math.max(1, Math.floor(samples.length / 8_000));
   let sum = 0;
   let count = 0;
@@ -238,5 +245,95 @@ export function isAudible(samples: Float32Array, sampleRate: number): boolean {
     sum += value * value;
     count += 1;
   }
-  return Math.sqrt(sum / count) >= 0.004;
+  return Math.sqrt(sum / count);
+}
+
+/** Écarte le silence, sur lequel Whisper invente souvent une phrase. */
+export function isAudible(samples: Float32Array, sampleRate: number): boolean {
+  if (samples.length < sampleRate * 0.25) return false;
+  return signalLevel(samples) >= AUDIBLE_RMS;
+}
+
+/**
+ * Découpe le micro en phrases : une pause, ou dix secondes de parole.
+ * Le morceau renvoyé inclut un court silence avant et après.
+ */
+export function createPhraseSegmenter(sampleRate: number) {
+  const rate = sampleRate > 0 ? sampleRate : 48_000;
+  let pending: Float32Array[] = [];
+  let speechMs = 0;
+  let silenceMs = 0;
+  let speech = false;
+
+  function reset() {
+    pending = [];
+    speechMs = 0;
+    silenceMs = 0;
+    speech = false;
+  }
+
+  function take(): Float32Array | null {
+    if (!speech) {
+      reset();
+      return null;
+    }
+    const segment = mergeChunks(pending);
+    reset();
+    return segment.length > 0 ? segment : null;
+  }
+
+  return {
+    push(slice: Float32Array): Float32Array | null {
+      if (slice.length === 0) return null;
+      const ms = (slice.length / rate) * 1000;
+      const loud = signalLevel(slice) >= AUDIBLE_RMS;
+      if (!speech) {
+        if (!loud) {
+          pending = [slice];
+          return null;
+        }
+        speech = true;
+        pending.push(slice);
+        speechMs += ms;
+        if (speechMs >= PHRASE_MAX_SPEECH_MS) return take();
+        return null;
+      }
+      pending.push(slice);
+      if (loud) {
+        speechMs += ms;
+        silenceMs = 0;
+      } else {
+        silenceMs += ms;
+      }
+      const paused = silenceMs >= PHRASE_SILENCE_MS && speechMs >= PHRASE_MIN_SPEECH_MS;
+      if (paused || speechMs >= PHRASE_MAX_SPEECH_MS) return take();
+      return null;
+    },
+    flush(): Float32Array | null {
+      return take();
+    },
+  };
+}
+
+/** Capture continue. take() rend le son accumulé depuis l’appel précédent. */
+export async function startPcmCapture(
+  context: AudioContext,
+  stream: MediaStream,
+): Promise<{ take(): Float32Array; close(): void }> {
+  const chunks: Float32Array[] = [];
+  const source = context.createMediaStreamSource(stream);
+  const release = await attachCapture(context, source, chunks);
+  let closed = false;
+  return {
+    take() {
+      const samples = mergeChunks(chunks);
+      chunks.length = 0;
+      return samples;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      release();
+    },
+  };
 }
