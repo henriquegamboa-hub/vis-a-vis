@@ -119,11 +119,6 @@ const PRESS_TEMPOS: { ms: number; label: string }[] = [
   { ms: 1000, label: "1 s" },
 ];
 
-const KEYBOARD_ENTRIES: { id: "keyboard" | "local"; label: string }[] = [
-  { id: "keyboard", label: "Clavier" },
-  { id: "local", label: "Vocale" },
-];
-
 /** Mode relâchement : écart fixe entre deux touches d’un même geste. Ni réglable, ni affiché. */
 const RELEASE_GRACE_MS = 100;
 const FRAME_MIN = 480;
@@ -267,7 +262,6 @@ export function VisAVis() {
     const dots = tableRef.current.dotsForChar(char);
     if (!dots || dots.length === 0) return;
     insertCells([{ ch: char, dots }]);
-    brailleRef.current?.focus();
   }
 
   function backspace() {
@@ -340,7 +334,6 @@ export function VisAVis() {
     if (!text) return;
     pushMessage("left", text, null);
     updateDraft("");
-    keyboardRef.current?.focus();
   }
 
   function sendBraille() {
@@ -348,7 +341,6 @@ export function VisAVis() {
     if (trimmed.length === 0) return;
     pushMessage("right", trimmed.map((cell) => cell.ch).join(""), trimmed);
     commit([], 0);
-    brailleRef.current?.focus();
   }
 
   function flashUnknown() {
@@ -647,7 +639,6 @@ export function VisAVis() {
     paint([]);
     setUnknown(false);
     insertCells([{ ch: hit.char, dots: hit.dots }]);
-    brailleRef.current?.focus();
   }
 
   function cancelGesture() {
@@ -689,9 +680,14 @@ export function VisAVis() {
     onKeyUp(_event: KeyboardEvent) {},
     cancel() {},
   });
+  function brailleFocused() {
+    const node = brailleRef.current;
+    return !!node && node.contains(document.activeElement);
+  }
+
   handlersRef.current = {
     onKeyDown(event: KeyboardEvent) {
-      if (!focusedRef.current) return;
+      if (!brailleFocused()) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const dot = CODE_TO_DOT[event.code];
       if (dot) {
@@ -802,7 +798,7 @@ export function VisAVis() {
     else if (caretRect.left < fieldRect.left) field.scrollLeft -= fieldRect.left - caretRect.left + 8;
     if (caretRect.bottom > fieldRect.bottom) field.scrollTop += caretRect.bottom - fieldRect.bottom + 8;
     else if (caretRect.top < fieldRect.top) field.scrollTop -= fieldRect.top - caretRect.top + 8;
-  }, [cursor, cells]);
+  }, [cursor, cells, active]);
 
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 767px)");
@@ -830,7 +826,8 @@ export function VisAVis() {
       handlersRef.current.onKeyUp(event);
     }
     function onPaste(event: ClipboardEvent) {
-      if (!focusedRef.current) return;
+      const node = brailleRef.current;
+      if (!node || !node.contains(document.activeElement)) return;
       const text = event.clipboardData?.getData("text/plain");
       if (!text) return;
       event.preventDefault();
@@ -862,6 +859,14 @@ export function VisAVis() {
 
   function toggleFocus() {
     if (lastFieldRef.current === "braille") keyboardRef.current?.focus();
+    else brailleRef.current?.focus();
+  }
+
+  function focusPane(field: "keyboard" | "braille", event: ReactPointerEvent<HTMLElement>) {
+    const target = event.target as HTMLElement;
+    if (target.closest("button, textarea, select, a, input, summary, [role='textbox']")) return;
+    event.preventDefault();
+    if (field === "keyboard") keyboardRef.current?.focus();
     else brailleRef.current?.focus();
   }
 
@@ -1087,6 +1092,7 @@ export function VisAVis() {
 
         <div className="mt-3 grid grid-cols-2 items-stretch gap-3">
           <section
+            onPointerDown={(event) => focusPane("keyboard", event)}
             className={
               "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
               (active === "keyboard" ? "border-accent" : "border-border")
@@ -1102,44 +1108,48 @@ export function VisAVis() {
                 <span className="text-xs text-muted">à gauche</span>
               )}
             </div>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium tracking-wide text-muted uppercase">Entrée</span>
-              <select
-                data-testid="keyboard-entry"
-                value={voice.entry}
-                onChange={(event) => voice.changeEntry(event.target.value)}
-                className="h-11 w-full rounded-lg border border-border bg-bg px-2 text-base text-fg"
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="keyboard-listen"
+                aria-pressed={voice.phase !== "idle" && voice.mode === "once"}
+                disabled={voice.phase !== "idle" && voice.mode !== "once"}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => (voice.phase === "idle" ? voice.listen() : voice.stop())}
+                className={
+                  "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
+                  (voice.phase !== "idle" && voice.mode === "once"
+                    ? "bg-accent text-accent-fg"
+                    : "border border-border")
+                }
               >
-                {KEYBOARD_ENTRIES.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {voice.entry !== "keyboard" && insecureContext ? (
+                {voice.phase !== "idle" && voice.mode === "once" ? "Arrêter" : "Écouter"}
+              </button>
+              <button
+                type="button"
+                data-testid="keyboard-listen-continuous"
+                aria-pressed={voice.phase !== "idle" && voice.mode === "continuous"}
+                disabled={voice.phase !== "idle" && voice.mode !== "continuous"}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={() => (voice.phase === "idle" ? voice.listenContinuous() : voice.stop())}
+                className={
+                  "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
+                  (voice.phase !== "idle" && voice.mode === "continuous"
+                    ? "bg-accent text-accent-fg"
+                    : "border border-border")
+                }
+              >
+                {voice.phase !== "idle" && voice.mode === "continuous" ? "Arrêter" : "Écoute continue"}
+              </button>
+            </div>
+            {insecureContext ? (
               <p className="text-xs leading-snug text-muted">
                 Le micro est bloqué sur cette adresse. Ouvrez http://localhost:8080/.
               </p>
             ) : null}
-            {voice.entry === "local" ? (
-              <p className="text-xs leading-snug text-muted">
-                Reconnaissance en français, dans l’application. Le modèle se télécharge au premier usage, puis l’audio reste ici. Arrêter transcrit ce qui a été dit.
-              </p>
-            ) : null}
-            {voice.entry !== "keyboard" ? (
-              <button
-                type="button"
-                data-testid="keyboard-listen"
-                onClick={() => (voice.phase === "idle" ? voice.listen() : voice.stop())}
-                className={
-                  "h-11 rounded-lg text-sm font-medium " +
-                  (voice.phase === "idle" ? "border border-border" : "bg-accent text-accent-fg")
-                }
-              >
-                {voice.phase === "idle" ? "Écouter" : "Arrêter"}
-              </button>
-            ) : null}
+            <p className="text-xs leading-snug text-muted">
+              Reconnaissance en français, dans l’application. Le modèle se télécharge au premier usage, puis l’audio reste ici. Écouter transcrit à l’arrêt. Écoute continue affiche le texte dès qu’une phrase est reconnue.
+            </p>
             {voice.status ? (
               <p data-testid="keyboard-voice-status" className="text-xs leading-snug text-muted" aria-live="polite">
                 {voice.status}
@@ -1151,7 +1161,7 @@ export function VisAVis() {
               value={draft}
               rows={2}
               aria-label="Saisie clavier"
-              placeholder={voice.entry === "keyboard" ? "Écrire au clavier…" : "Le texte reconnu apparaît ici…"}
+              placeholder="Écrire au clavier…"
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
@@ -1175,7 +1185,8 @@ export function VisAVis() {
             />
             <button
               type="button"
-              onMouseDown={(event) => event.preventDefault()}
+              data-testid="keyboard-send"
+              onPointerDown={(event) => event.preventDefault()}
               onClick={sendKeyboard}
               disabled={keyboardBlank}
               className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
@@ -1185,6 +1196,7 @@ export function VisAVis() {
           </section>
 
           <section
+            onPointerDown={(event) => focusPane("braille", event)}
             className={
               "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
               (active === "braille" ? "border-accent" : "border-border")
@@ -1240,7 +1252,7 @@ export function VisAVis() {
               className="max-h-28 min-h-16 overflow-auto rounded-lg outline-none"
             >
               <div className="flex min-h-16 flex-wrap items-end gap-x-1 gap-y-2">
-                {cells.length === 0 && cursor === 0 ? (
+                {active === "braille" && cells.length === 0 && cursor === 0 ? (
                   <span className="vv-caret" ref={caretRef} aria-hidden="true" />
                 ) : null}
                 {cells.length === 0 ? (
@@ -1248,7 +1260,9 @@ export function VisAVis() {
                 ) : null}
                 {cells.map((cell, index) => (
                   <span key={index} className="inline-flex items-end">
-                    {cursor === index ? <span className="vv-caret" ref={caretRef} aria-hidden="true" /> : null}
+                    {active === "braille" && cursor === index ? (
+                      <span className="vv-caret" ref={caretRef} aria-hidden="true" />
+                    ) : null}
                     <span
                       data-glyph
                       data-char={cell.ch}
@@ -1264,14 +1278,15 @@ export function VisAVis() {
                     </span>
                   </span>
                 ))}
-                {cells.length > 0 && cursor === cells.length ? (
+                {active === "braille" && cells.length > 0 && cursor === cells.length ? (
                   <span className="vv-caret" ref={caretRef} aria-hidden="true" />
                 ) : null}
               </div>
             </div>
             <button
               type="button"
-              onMouseDown={(event) => event.preventDefault()}
+              data-testid="braille-send"
+              onPointerDown={(event) => event.preventDefault()}
               onClick={sendBraille}
               disabled={brailleBlank}
               className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
@@ -1348,7 +1363,6 @@ export function VisAVis() {
               onPointerDown={(event) => {
                 if (mode !== "toggle-button") return;
                 event.preventDefault();
-                brailleRef.current?.focus();
                 try {
                   event.currentTarget.setPointerCapture(event.pointerId);
                 } catch {
@@ -1370,7 +1384,7 @@ export function VisAVis() {
             type="button"
             data-chord-control
             data-testid="braille-encode"
-            onMouseDown={(event) => event.preventDefault()}
+            onPointerDown={(event) => event.preventDefault()}
             onClick={encodeToggles}
             disabled={toggleDots.length === 0}
             className="mt-2 h-11 w-full rounded-lg bg-accent text-sm font-semibold text-accent-fg"
@@ -1401,7 +1415,7 @@ export function VisAVis() {
                         data-chart-char={char}
                         title={`Points ${signByChar.get(char)?.dots.join("-") ?? ""}`}
                         aria-label={`Insérer ${char}`}
-                        onMouseDown={(event) => event.preventDefault()}
+                        onPointerDown={(event) => event.preventDefault()}
                         onClick={() => insertFromChart(char)}
                         className="flex min-w-0 flex-col items-center gap-1 rounded-md border border-border bg-surface py-1 hover:border-accent"
                       >
