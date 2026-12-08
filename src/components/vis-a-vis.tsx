@@ -15,6 +15,21 @@ type Side = "left" | "right";
 type Theme = "dark" | "light";
 type Field = "keyboard" | "braille" | null;
 
+declare global {
+  interface Window {
+    BrailleDisplay?: {
+      update: (detail: {
+        text?: string;
+        cells?: { dots?: number[]; textIndex?: number; kind?: string }[];
+        cursor?: number;
+        cursorKind?: "text" | "cell";
+        source?: string;
+        authoritative?: boolean;
+      }) => void;
+    };
+  }
+}
+
 type Cell = {
   ch: string;
   dots: number[] | null;
@@ -96,13 +111,14 @@ function tableChoiceLabel(table: BrailleCatalog): string {
   return twins > 1 ? `${table.name} (${table.id})` : table.name;
 }
 
-type EncodeMode = "release" | "press" | "toggle-release" | "toggle-button";
+type EncodeMode = "release" | "press" | "toggle-release" | "toggle-button" | "simulator";
 
 const ENCODE_MODES: { id: EncodeMode; label: string }[] = [
   { id: "release", label: "Encodage quand on relâche les touches" },
   { id: "press", label: "Encodage quand on appuie les touches" },
   { id: "toggle-release", label: "Interrupteurs, encodage au dernier relâchement" },
   { id: "toggle-button", label: "Interrupteurs, encodage au bouton" },
+  { id: "simulator", label: "Simulateur" },
 ];
 
 const IDLE_HINT: Record<EncodeMode, string> = {
@@ -110,6 +126,7 @@ const IDLE_HINT: Record<EncodeMode, string> = {
   press: "L’accord s’écrit à l’appui.",
   "toggle-release": "Relâchez la dernière touche.",
   "toggle-button": "Puis le bouton Encoder.",
+  simulator: "En attente de la plage.",
 };
 
 const PRESS_TEMPOS: { ms: number; label: string }[] = [
@@ -164,12 +181,31 @@ function DotGrid({ dots, large = false, compact = false }: { dots: number[] | nu
   );
 }
 
+function ChordCell({ dots, char }: { dots: number[]; char: string }) {
+  const on = new Set(dots);
+  return (
+    <span data-testid="chord-preview" className="chord-cell" data-dots={dots.join("-")} aria-hidden="true">
+      <span className="chord-cell-grid">
+        {[1, 4, 2, 5, 3, 6, 7, 8].map((dot) => (
+          <span key={dot} data-dot={dot} className={on.has(dot) ? "chord-pip on" : "chord-pip"} />
+        ))}
+      </span>
+      <span className="chord-cell-label">{char}</span>
+    </span>
+  );
+}
+
 function Glyph({ cell }: { cell: Cell }) {
   if (cell.ch === " ") {
-    return <span className="inline-block w-3" data-char=" " aria-hidden="true" />;
+    return <span className="inline-block w-3" data-char=" " data-dots="" aria-hidden="true" />;
   }
   return (
-    <span className="inline-flex w-7 flex-col items-center gap-1" data-char={cell.ch} aria-hidden="true">
+    <span
+      className="inline-flex w-7 flex-col items-center gap-1"
+      data-char={cell.ch}
+      data-dots={cell.dots?.join("-") ?? ""}
+      aria-hidden="true"
+    >
       <DotGrid dots={cell.dots} />
       <span className="font-serif text-base leading-none">{cell.ch}</span>
     </span>
@@ -181,6 +217,7 @@ export function VisAVis() {
   const [active, setActive] = useState<Field>(null);
   const [lastField, setLastField] = useState<"keyboard" | "braille">("keyboard");
   const [draft, setDraft] = useState("");
+  const [plageLink, setPlageLink] = useState<"attente" | "ok" | "absente">("attente");
   const [cells, setCells] = useState<Cell[]>([]);
   const [cursor, setCursor] = useState(0);
   const [previewDots, setPreviewDots] = useState<number[]>([]);
@@ -216,6 +253,8 @@ export function VisAVis() {
   const gestureRef = useRef<{ index: number; inserted: boolean } | null>(null);
   const modeRef = useRef<EncodeMode>("release");
   const modeTouchedRef = useRef(false);
+  const modeBeforeSimulatorRef = useRef<EncodeMode>("release");
+  const leaveSimulatorRef = useRef(() => {});
   const tempoRef = useRef(0);
   const sourceDotRef = useRef(new Map<string, number>());
   const graceRef = useRef(new Map<number, number>());
@@ -226,6 +265,7 @@ export function VisAVis() {
   const unknownTimer = useRef<number | null>(null);
   const hearBrailleRef = useRef(false);
   const hearKeyboardRef = useRef(false);
+  const plageActionRef = useRef<(event: Event) => void>(() => {});
 
   useEffect(() => {
     setInsecureContext(window.isSecureContext === false);
@@ -239,11 +279,33 @@ export function VisAVis() {
     },
   });
 
-  function commit(next: Cell[], nextCursor: number) {
+  function publishPlage(list: Cell[], caret: number, source = "vis-a-vis") {
+    let offset = 0;
+    window.BrailleDisplay?.update({
+      text: list.map((cell) => cell.ch).join(""),
+      cells: list.map((cell) => {
+        const textIndex = offset;
+        offset += cell.ch.length;
+        return {
+          dots: cell.dots ?? [],
+          textIndex,
+          kind: cell.dots && cell.dots.length > 0 ? "raw" : "space",
+        };
+      }),
+      cursor: caret,
+      cursorKind: "cell",
+      source,
+      authoritative: false,
+    });
+  }
+
+  function commit(next: Cell[], nextCursor: number, publish = true) {
     cellsRef.current = next;
     cursorRef.current = nextCursor;
     setCells(next);
     setCursor(nextCursor);
+    // Un envoi venu de Plage ne republie pas : la ligne braille resterait alors changée.
+    if (publish) publishPlage(next, nextCursor);
   }
 
   function updateDraft(value: string) {
@@ -251,11 +313,15 @@ export function VisAVis() {
     setDraft(value);
   }
 
-  function insertCells(added: Cell[]) {
+  function insertCells(added: Cell[], publish = true) {
     if (added.length === 0) return;
     const current = cellsRef.current;
     const index = cursorRef.current;
-    commit([...current.slice(0, index), ...added, ...current.slice(index)], index + added.length);
+    commit(
+      [...current.slice(0, index), ...added, ...current.slice(index)],
+      index + added.length,
+      publish,
+    );
   }
 
   function insertFromChart(char: string) {
@@ -264,11 +330,11 @@ export function VisAVis() {
     insertCells([{ ch: char, dots }]);
   }
 
-  function backspace() {
+  function backspace(publish = true) {
     const index = cursorRef.current;
     if (index === 0) return;
     const current = cellsRef.current;
-    commit([...current.slice(0, index - 1), ...current.slice(index)], index - 1);
+    commit([...current.slice(0, index - 1), ...current.slice(index)], index - 1, publish);
   }
 
   function delForward() {
@@ -329,10 +395,26 @@ export function VisAVis() {
     }
   }
 
+  /** Texte → accords de la table choisie. Espace, tabulation et saut de ligne sont une cellule vide. */
+  function cellsFromText(text: string): Cell[] {
+    const added: Cell[] = [];
+    for (const ch of text) {
+      if (ch === "\r") continue;
+      if (ch === "\n" || ch === "\t" || ch === " ") {
+        added.push({ ch: " ", dots: null });
+        continue;
+      }
+      added.push({ ch, dots: tableRef.current.dotsForChar(ch) });
+    }
+    return added;
+  }
+
   function sendKeyboard() {
     const text = draftRef.current.trim();
     if (!text) return;
+    const chord = cellsFromText(text);
     pushMessage("left", text, null);
+    publishPlage(chord, chord.length, "clavier");
     updateDraft("");
   }
 
@@ -350,17 +432,22 @@ export function VisAVis() {
     unknownTimer.current = window.setTimeout(() => setUnknown(false), 900);
   }
 
-  function insertText(text: string) {
-    const added: Cell[] = [];
-    for (const ch of text) {
-      if (ch === "\r") continue;
-      if (ch === "\n" || ch === "\t" || ch === " ") {
-        added.push({ ch: " ", dots: null });
-        continue;
-      }
-      added.push({ ch, dots: tableRef.current.dotsForChar(ch) });
+  function insertReceivedChord(raw: number[], publish = true) {
+    const dots = [...new Set(raw)]
+      .filter((dot) => Number.isInteger(dot) && dot >= 1 && dot <= 8)
+      .sort((a, b) => a - b);
+    if (dots.length === 0) return;
+    const hit = tableRef.current.resolveChord(dots);
+    if (!hit) {
+      flashUnknown();
+      return;
     }
-    insertCells(added);
+    setUnknown(false);
+    insertCells([{ ch: hit.char, dots: hit.dots }], publish);
+  }
+
+  function insertText(text: string) {
+    insertCells(cellsFromText(text));
   }
 
   const apiRef = useRef({
@@ -369,8 +456,11 @@ export function VisAVis() {
       setUnknown(false);
       insertCells([{ ch: hit.char, dots: hit.dots }]);
     },
-    insertSpace() {
-      insertCells([{ ch: " ", dots: null }]);
+    insertRaw(raw: number[], publish = true) {
+      insertReceivedChord(raw, publish);
+    },
+    insertSpace(publish = true) {
+      insertCells([{ ch: " ", dots: null }], publish);
     },
     insertText,
     backspace,
@@ -379,14 +469,83 @@ export function VisAVis() {
     sendBraille,
     flashUnknown,
   });
+
+  function cellIndexFor(utf16: number) {
+    let seen = 0;
+    const list = cellsRef.current;
+    for (let i = 0; i < list.length; i++) {
+      if (seen >= utf16) return i;
+      seen += list[i].ch.length;
+    }
+    return list.length;
+  }
+
+  plageActionRef.current = (event: Event) => {
+    const detail = (
+      event as CustomEvent<{
+        action?: string;
+        text?: string | null;
+        textIndex?: number | null;
+        dots?: number[] | null;
+        absoluteCell?: number | null;
+        key?: string | null;
+      }>
+    ).detail;
+    if (!detail) return;
+    const action = detail.action;
+    if (action === "function") {
+      if (detail.key === "F1") {
+        event.preventDefault();
+        apiRef.current.sendBraille();
+      }
+      return;
+    }
+    const writes =
+      action === "insert" ||
+      action === "space" ||
+      action === "backspace" ||
+      action === "home" ||
+      action === "end" ||
+      action === "routing";
+    if (!writes) return;
+    // La plage n’écrit pas dans le textarea clavier, quel que soit le mode.
+    event.preventDefault();
+    if (modeRef.current !== "simulator") return;
+    const dots = Array.isArray(detail.dots)
+      ? detail.dots.filter((dot) => Number.isInteger(dot) && dot >= 1 && dot <= 8)
+      : [];
+    if (action === "insert") {
+      if (dots.length === 0) return;
+      apiRef.current.insertRaw(dots, false);
+    } else if (action === "space") apiRef.current.insertSpace(false);
+    else if (action === "backspace") apiRef.current.backspace(false);
+    else if (action === "home") commit(cellsRef.current, 0, false);
+    else if (action === "end") commit(cellsRef.current, cellsRef.current.length, false);
+    else if (action === "routing") {
+      const index =
+        typeof detail.absoluteCell === "number" && detail.absoluteCell >= 0
+          ? detail.absoluteCell
+          : typeof detail.textIndex === "number" && detail.textIndex >= 0
+            ? cellIndexFor(detail.textIndex)
+            : null;
+      if (index == null) return;
+      commit(cellsRef.current, Math.min(index, cellsRef.current.length), false);
+    } else return;
+    cancelGesture();
+    setActive("braille");
+  };
+
   apiRef.current = {
     setPreview: setPreviewDots,
     insertChord(hit) {
       setUnknown(false);
       insertCells([{ ch: hit.char, dots: hit.dots }]);
     },
-    insertSpace() {
-      insertCells([{ ch: " ", dots: null }]);
+    insertRaw(raw: number[], publish = true) {
+      insertReceivedChord(raw, publish);
+    },
+    insertSpace(publish = true) {
+      insertCells([{ ch: " ", dots: null }], publish);
     },
     insertText,
     backspace,
@@ -539,6 +698,7 @@ export function VisAVis() {
   }
 
   function pressSource(id: string, dot: number) {
+    if (modeRef.current === "simulator") return;
     if (heldRef.current.has(id)) return;
     heldRef.current.add(id);
     sourceDotRef.current.set(id, dot);
@@ -569,6 +729,7 @@ export function VisAVis() {
   }
 
   function releaseSource(id: string) {
+    if (modeRef.current === "simulator") return;
     if (!heldRef.current.has(id)) return;
     const dot = sourceDotRef.current.get(id);
     heldRef.current.delete(id);
@@ -660,6 +821,9 @@ export function VisAVis() {
   }
 
   function changeMode(next: EncodeMode) {
+    if (next === "simulator" && modeRef.current !== "simulator") {
+      modeBeforeSimulatorRef.current = modeRef.current;
+    }
     modeTouchedRef.current = true;
     modeRef.current = next;
     setMode(next);
@@ -692,12 +856,13 @@ export function VisAVis() {
       const dot = CODE_TO_DOT[event.code];
       if (dot) {
         event.preventDefault();
+        if (modeRef.current === "simulator") return;
         if (event.repeat || heldRef.current.has(event.code)) return;
         pressSource(event.code, dot);
         return;
       }
       const chording = heldRef.current.size > 0;
-      if (event.code === "Enter" || event.code === "NumpadEnter") {
+      if (event.code === "Enter") {
         event.preventDefault();
         if (!chording) sendBraille();
         return;
@@ -728,7 +893,12 @@ export function VisAVis() {
       }
     },
     onKeyUp(event: KeyboardEvent) {
-      if (!CODE_TO_DOT[event.code] || !heldRef.current.has(event.code)) return;
+      if (!CODE_TO_DOT[event.code]) return;
+      if (modeRef.current === "simulator") {
+        event.preventDefault();
+        return;
+      }
+      if (!heldRef.current.has(event.code)) return;
       event.preventDefault();
       releaseSource(event.code);
     },
@@ -736,6 +906,50 @@ export function VisAVis() {
       cancelGesture();
     },
   };
+
+  useEffect(() => {
+    function onAction(event: Event) {
+      plageActionRef.current(event);
+    }
+    window.addEventListener("braille-display-action", onAction);
+    return () => window.removeEventListener("braille-display-action", onAction);
+  }, []);
+
+  leaveSimulatorRef.current = () => {
+    if (modeRef.current !== "simulator") return;
+    const back = modeBeforeSimulatorRef.current;
+    const narrow = window.matchMedia("(max-width: 767px)").matches;
+    const touch = window.matchMedia("(pointer: coarse) and (max-width: 1024px)").matches;
+    const fallback: EncodeMode = narrow || touch ? "toggle-button" : "release";
+    changeMode(back !== "simulator" ? back : fallback);
+  };
+
+  useEffect(() => {
+    let linked: boolean | null = null;
+    function tick() {
+      const ok = typeof window.BrailleDisplay?.update === "function";
+      setPlageLink((current) => {
+        const next = ok ? "ok" : "absente";
+        return current === next ? current : next;
+      });
+      if (!ok) leaveSimulatorRef.current();
+      if (ok && linked !== true) {
+        console.log("[plage] connectée");
+        publishPlage(cellsRef.current, cursorRef.current);
+      }
+      else if (!ok && linked !== false) {
+        console.warn("[plage] BrailleDisplay absent. Recharge l’extension, puis rouvre le panneau Plage.");
+      }
+      linked = ok;
+    }
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    window.addEventListener("plage-bridge-ready", tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("plage-bridge-ready", tick);
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -897,7 +1111,7 @@ export function VisAVis() {
   const keyboardBlank = draft.trim() === "";
 
   return (
-    <div className="flex h-dvh justify-center overflow-hidden bg-bg">
+    <div data-plage-manual data-plage-app="vis-a-vis" className="flex h-dvh justify-center overflow-hidden bg-bg">
       <div
         ref={frameRef}
         style={{ "--vv-frame": `${frameWidth}px` } as CSSProperties}
@@ -1066,9 +1280,11 @@ export function VisAVis() {
                         </div>
                       </>
                     ) : (
-                      <p className="font-serif text-base leading-relaxed wrap-break-word whitespace-pre-wrap">
-                        {message.text}
-                      </p>
+                      <>
+                        <p className="font-serif text-base leading-relaxed wrap-break-word whitespace-pre-wrap">
+                          {message.text}
+                        </p>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1099,7 +1315,12 @@ export function VisAVis() {
             }
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-medium tracking-wide text-muted uppercase">Clavier</h2>
+              <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
+                Clavier
+                <span className="ml-2 font-normal normal-case tracking-normal">
+                  {plageLink === "ok" ? "Plage connectée" : plageLink === "absente" ? "Plage absente" : "Plage…"}
+                </span>
+              </h2>
               {active === "keyboard" ? (
                 <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg">
                   Actif
@@ -1172,14 +1393,9 @@ export function VisAVis() {
               }}
               onBlur={() => setActive((current) => (current === "keyboard" ? null : current))}
               onKeyDown={(event) => {
-                if (
-                  (event.key === "Enter" || event.code === "NumpadEnter") &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault();
-                  sendKeyboard();
-                }
+                if (event.code !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                sendKeyboard();
               }}
               className="min-h-16 w-full resize-none bg-transparent font-serif text-base leading-relaxed text-fg outline-none placeholder:text-muted"
             />
@@ -1212,19 +1428,18 @@ export function VisAVis() {
                 <span className="text-xs text-muted">à droite</span>
               )}
             </div>
+            <p
+              data-testid="braille-status"
+              className={"text-xs leading-snug " + (unknown ? "text-fg" : "text-muted")}
+            >
+              <span className="font-serif text-lg leading-none text-fg">
+                {pending ? pending.char : "·"}
+              </span>
+              <span className="mt-1 block">{status}</span>
+            </p>
             <div className="flex items-center gap-2">
-              <DotGrid dots={previewDots} large />
-              <p
-                data-testid="braille-status"
-                className={"min-w-0 flex-1 text-xs leading-snug " + (unknown ? "text-fg" : "text-muted")}
-              >
-                <span className="font-serif text-lg leading-none text-fg">
-                  {pending ? pending.char : "·"}
-                </span>
-                <span className="mt-1 block">{status}</span>
-              </p>
-            </div>
-            <div
+              {mode !== "simulator" ? <ChordCell dots={previewDots} char={pending?.char ?? ""} /> : null}
+              <div
               ref={brailleRef}
               data-testid="braille-input"
               role="textbox"
@@ -1249,7 +1464,7 @@ export function VisAVis() {
                 event.preventDefault();
                 placeCursor(cellsRef.current.length);
               }}
-              className="max-h-28 min-h-16 overflow-auto rounded-lg outline-none"
+              className="max-h-28 min-h-16 min-w-0 flex-1 overflow-auto rounded-lg outline-none"
             >
               <div className="flex min-h-16 flex-wrap items-end gap-x-1 gap-y-2">
                 {active === "braille" && cells.length === 0 && cursor === 0 ? (
@@ -1282,6 +1497,7 @@ export function VisAVis() {
                   <span className="vv-caret" ref={caretRef} aria-hidden="true" />
                 ) : null}
               </div>
+            </div>
             </div>
             <button
               type="button"
@@ -1322,7 +1538,7 @@ export function VisAVis() {
               onChange={(event) => changeMode(event.target.value as EncodeMode)}
               className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
             >
-              {ENCODE_MODES.map((entry) => (
+              {ENCODE_MODES.filter((entry) => entry.id !== "simulator" || plageLink === "ok").map((entry) => (
                 <option key={entry.id} value={entry.id}>
                   {entry.label}
                 </option>
@@ -1349,15 +1565,18 @@ export function VisAVis() {
         </div>
 
         <div className="mt-3 grid grid-cols-4 gap-2 sm:mx-auto sm:max-w-md sm:grid-cols-8">
-          {CHORD_KEYS.map((key) => (
+          {CHORD_KEYS.map((key) => {
+            const latched =
+              (mode === "toggle-release" || mode === "toggle-button") && previewDots.includes(key.dot);
+            return (
             <button
               key={key.code}
               type="button"
               tabIndex={-1}
               data-chord-control
               data-testid={`dot-${key.dot}`}
-              data-down={previewDots.includes(key.dot) ? "1" : "0"}
-              aria-pressed={previewDots.includes(key.dot)}
+              data-down={latched ? "1" : "0"}
+              aria-pressed={latched}
               aria-label={`Point ${key.dot}`}
               disabled={mode !== "toggle-button"}
               onPointerDown={(event) => {
@@ -1372,12 +1591,13 @@ export function VisAVis() {
               }}
               onPointerUp={(event) => releaseSource(`ptr-${event.pointerId}`)}
               onPointerCancel={(event) => releaseSource(`ptr-${event.pointerId}`)}
-              className="flex h-11 touch-none flex-col items-center justify-center rounded-lg border border-border bg-bg select-none data-[down=1]:border-accent disabled:opacity-70"
+              className="chord-key flex h-11 touch-none flex-col items-center justify-center rounded-lg border border-border bg-bg select-none"
             >
               <span className="text-sm leading-none font-medium">{key.qwerty}</span>
-              <span className="mt-1 text-xs text-muted">{key.dot}</span>
+              <span className="mt-1 text-xs">{key.dot}</span>
             </button>
-          ))}
+            );
+          })}
         </div>
         {mode === "toggle-button" ? (
           <button
@@ -1393,7 +1613,7 @@ export function VisAVis() {
           </button>
         ) : null}
         <p className="mt-2 text-xs leading-snug text-muted">
-          Les points à l'écran ne se touchent qu'en mode interrupteurs au bouton. Point 7 : majuscule. Point 8 : accents et signes. AZERTY : Q S D F et J K L M.
+          Les points à l'écran ne se touchent qu'en mode interrupteurs au bouton. Le point 7, dans le même accord, donne la majuscule. Le point 8, dans le même accord, donne l’accent ou le signe. AZERTY : Q S D F et J K L M. Le mode Simulateur n’apparaît que si Plage est connectée. Un accord reçu est alors traduit avec la table choisie. L’envoi du clavier transmet les accords de ce texte, selon la même table. Retour du clavier principal envoie le champ qui a le focus, sans le déplacer. F1 de Plage envoie le braille. Entrée du pavé numérique fait de même quand le mapping Plage est actif.
         </p>
         </div>
 
