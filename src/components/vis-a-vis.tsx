@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { ArrowLeftRight, ChevronDown, Moon, Sun } from "lucide-react";
 import {
   BRAILLE_TABLES,
@@ -8,27 +15,27 @@ import {
   type BrailleCatalog,
   type Sign,
 } from "@/lib/braille";
+import {
+  BRAILLE_PAGE,
+  createHidHost,
+  encodeOutput,
+  maskFromDots,
+  pickBraille,
+  readLayout,
+  webHid,
+  type HidDevice,
+  type HidInputReportEvent,
+} from "@/lib/hid-braille";
 import { useKeyboardVoice } from "@/lib/use-keyboard-voice";
-import { speakFrench, speechOutputAvailable, stopSpeaking } from "@/lib/voice-browser";
+import {
+  speakFrench,
+  speechOutputAvailable,
+  stopSpeaking,
+} from "@/lib/voice-browser";
 
 type Side = "left" | "right";
 type Theme = "dark" | "light";
 type Field = "keyboard" | "braille" | null;
-
-declare global {
-  interface Window {
-    BrailleDisplay?: {
-      update: (detail: {
-        text?: string;
-        cells?: { dots?: number[]; textIndex?: number; kind?: string }[];
-        cursor?: number;
-        cursorKind?: "text" | "cell";
-        source?: string;
-        authoritative?: boolean;
-      }) => void;
-    };
-  }
-}
 
 type Cell = {
   ch: string;
@@ -57,7 +64,9 @@ const ACCENT_ROWS: (string | null)[][] = [
   ["Ä", null, null, null, "Ö", "Ç", "É", "Ü", "È", null],
 ];
 
-const DIGIT_ROWS: (string | null)[][] = [["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]];
+const DIGIT_ROWS: (string | null)[][] = [
+  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+];
 
 const SIGN_ROWS: (string | null)[][] = [
   [",", ";", ":", ".", "?", "!", "'", '"', "(", ")"],
@@ -80,7 +89,8 @@ type ChartSection = { label: string; rows: (string | null)[][] };
 function extraRows(signs: Sign[]): (string | null)[][] {
   const rows: (string | null)[][] = [];
   for (const entry of signs) {
-    const capital = entry.char.length === 1 && entry.char >= "A" && entry.char <= "Z";
+    const capital =
+      entry.char.length === 1 && entry.char >= "A" && entry.char <= "Z";
     if (PLACED.has(entry.char) || capital) continue;
     const row = rows.at(-1);
     if (!row || row.length === 10) rows.push([entry.char]);
@@ -99,7 +109,9 @@ function chartFor(signs: Sign[]): ChartSection[] {
     { label: "Luxembourg", rows: LUXEMBOURG_ROWS },
   ];
   const visible = sections.filter((section) =>
-    section.rows.some((row) => row.some((char) => char !== null && known.has(char))),
+    section.rows.some((row) =>
+      row.some((char) => char !== null && known.has(char)),
+    ),
   );
   const extras = extraRows(signs);
   if (extras.length > 0) visible.push({ label: "Autres", rows: extras });
@@ -107,16 +119,22 @@ function chartFor(signs: Sign[]): ChartSection[] {
 }
 
 function tableChoiceLabel(table: BrailleCatalog): string {
-  const twins = BRAILLE_TABLES.filter((entry) => entry.name === table.name).length;
+  const twins = BRAILLE_TABLES.filter(
+    (entry) => entry.name === table.name,
+  ).length;
   return twins > 1 ? `${table.name} (${table.id})` : table.name;
 }
 
-type EncodeMode = "release" | "press" | "toggle-release" | "toggle-button" | "simulator";
+type EncodeMode =
+  "release" | "press" | "toggle-release" | "toggle-button" | "simulator";
 
 const ENCODE_MODES: { id: EncodeMode; label: string }[] = [
   { id: "release", label: "Encodage quand on relâche les touches" },
   { id: "press", label: "Encodage quand on appuie les touches" },
-  { id: "toggle-release", label: "Interrupteurs, encodage au dernier relâchement" },
+  {
+    id: "toggle-release",
+    label: "Interrupteurs, encodage au dernier relâchement",
+  },
   { id: "toggle-button", label: "Interrupteurs, encodage au bouton" },
   { id: "simulator", label: "Simulateur" },
 ];
@@ -157,14 +175,31 @@ function trimCells(cells: Cell[]): Cell[] {
 }
 
 function formatTime(date: Date): string {
-  return date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleTimeString("fr-FR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-function DotGrid({ dots, large = false, compact = false }: { dots: number[] | null; large?: boolean; compact?: boolean }) {
+function DotGrid({
+  dots,
+  large = false,
+  compact = false,
+}: {
+  dots: number[] | null;
+  large?: boolean;
+  compact?: boolean;
+}) {
   const on = new Set(dots ?? []);
   return (
     <span
-      className={large ? "grid grid-cols-2 gap-1" : compact ? "grid grid-cols-2 gap-px" : "grid grid-cols-2 gap-0.5"}
+      className={
+        large
+          ? "grid grid-cols-2 gap-1"
+          : compact
+            ? "grid grid-cols-2 gap-px"
+            : "grid grid-cols-2 gap-0.5"
+      }
       aria-hidden="true"
     >
       {[1, 4, 2, 5, 3, 6, 7, 8].map((dot) => (
@@ -173,7 +208,9 @@ function DotGrid({ dots, large = false, compact = false }: { dots: number[] | nu
           className={
             (large ? "size-2 " : compact ? "size-1.5 " : "size-2 ") +
             "rounded-full border " +
-            (on.has(dot) ? "border-accent bg-accent" : "border-dot bg-transparent")
+            (on.has(dot)
+              ? "border-accent bg-accent"
+              : "border-dot bg-transparent")
           }
         />
       ))}
@@ -184,10 +221,19 @@ function DotGrid({ dots, large = false, compact = false }: { dots: number[] | nu
 function ChordCell({ dots, char }: { dots: number[]; char: string }) {
   const on = new Set(dots);
   return (
-    <span data-testid="chord-preview" className="chord-cell" data-dots={dots.join("-")} aria-hidden="true">
+    <span
+      data-testid="chord-preview"
+      className="chord-cell"
+      data-dots={dots.join("-")}
+      aria-hidden="true"
+    >
       <span className="chord-cell-grid">
         {[1, 4, 2, 5, 3, 6, 7, 8].map((dot) => (
-          <span key={dot} data-dot={dot} className={on.has(dot) ? "chord-pip on" : "chord-pip"} />
+          <span
+            key={dot}
+            data-dot={dot}
+            className={on.has(dot) ? "chord-pip on" : "chord-pip"}
+          />
         ))}
       </span>
       <span className="chord-cell-label">{char}</span>
@@ -197,7 +243,14 @@ function ChordCell({ dots, char }: { dots: number[]; char: string }) {
 
 function Glyph({ cell }: { cell: Cell }) {
   if (cell.ch === " ") {
-    return <span className="inline-block w-3" data-char=" " data-dots="" aria-hidden="true" />;
+    return (
+      <span
+        className="inline-block w-3"
+        data-char=" "
+        data-dots=""
+        aria-hidden="true"
+      />
+    );
   }
   return (
     <span
@@ -215,9 +268,13 @@ function Glyph({ cell }: { cell: Cell }) {
 export function VisAVis() {
   const [theme, setTheme] = useState<Theme>("dark");
   const [active, setActive] = useState<Field>(null);
-  const [lastField, setLastField] = useState<"keyboard" | "braille">("keyboard");
+  const [lastField, setLastField] = useState<"keyboard" | "braille">(
+    "keyboard",
+  );
   const [draft, setDraft] = useState("");
-  const [plageLink, setPlageLink] = useState<"attente" | "ok" | "absente">("attente");
+  const [plageLink, setPlageLink] = useState<"attente" | "ok" | "absente">(
+    "attente",
+  );
   const [cells, setCells] = useState<Cell[]>([]);
   const [cursor, setCursor] = useState(0);
   const [previewDots, setPreviewDots] = useState<number[]>([]);
@@ -231,7 +288,8 @@ export function VisAVis() {
   const [hearBraille, setHearBraille] = useState(false);
   const [hearKeyboard, setHearKeyboard] = useState(false);
   const [tableId, setTableId] = useState(DEFAULT_BRAILLE_TABLE_ID);
-  const table = BRAILLE_TABLES.find((entry) => entry.id === tableId) ?? BRAILLE_TABLES[0];
+  const table =
+    BRAILLE_TABLES.find((entry) => entry.id === tableId) ?? BRAILLE_TABLES[0];
   const tableRef = useRef(table);
   tableRef.current = table;
   const [insecureContext, setInsecureContext] = useState(false);
@@ -265,7 +323,29 @@ export function VisAVis() {
   const unknownTimer = useRef<number | null>(null);
   const hearBrailleRef = useRef(false);
   const hearKeyboardRef = useRef(false);
-  const plageActionRef = useRef<(event: Event) => void>(() => {});
+  const deviceRef = useRef<HidDevice | null>(null);
+  const displayRef = useRef<{ shown: Cell[]; offset: number; locked: boolean }>(
+    {
+      shown: [],
+      offset: 0,
+      locked: false,
+    },
+  );
+  const sendChainRef = useRef(Promise.resolve());
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
+  const linkLogRef = useRef<boolean | null>(null);
+  const gesturesRef = useRef({
+    chord(_dots: number[]) {},
+    space() {},
+    backspace() {},
+    home() {},
+    end() {},
+    pan(_direction: -1 | 1) {},
+    route(_cell: number) {},
+    fn(_key: number) {},
+    resize() {},
+    syncFromField() {},
+  });
 
   useEffect(() => {
     setInsecureContext(window.isSecureContext === false);
@@ -279,24 +359,72 @@ export function VisAVis() {
     },
   });
 
+  function windowMasks(list: Cell[], offset: number, count: number): number[] {
+    const masks: number[] = [];
+    for (let index = 0; index < count; index += 1)
+      masks.push(maskFromDots(list[offset + index]?.dots));
+    return masks;
+  }
+
+  function revealOffset(
+    offset: number,
+    caret: number,
+    length: number,
+    count: number,
+  ): number {
+    const size = Math.max(1, count);
+    const max = Math.max(0, length - size);
+    let next = Math.max(0, Math.min(offset, max));
+    if (caret < next || caret >= next + size) {
+      const anchor = Math.min(Math.max(caret, 0), Math.max(0, length - 1));
+      next = Math.min(max, Math.floor(anchor / size) * size);
+    }
+    return next;
+  }
+
+  function flushDisplay() {
+    const device = deviceRef.current;
+    if (!device) return;
+    const layout = readLayout(device);
+    if (!layout || layout.cellCount <= 0) return;
+    const display = displayRef.current;
+    const max = Math.max(0, display.shown.length - layout.cellCount);
+    display.offset = Math.max(0, Math.min(display.offset, max));
+    const bytes = encodeOutput(
+      layout,
+      windowMasks(display.shown, display.offset, layout.cellCount),
+    );
+    const reportId = layout.outputReportId;
+    sendChainRef.current = sendChainRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        if (deviceRef.current !== device) return;
+        try {
+          if (!device.opened) await device.open();
+          await device.sendReport(reportId, bytes);
+        } catch {
+          console.warn("[plage] envoi impossible");
+        }
+      });
+  }
+
+  /** La plage ne reçoit que la fenêtre. Le verrou du clavier reste ici : HID n’a pas de source. */
   function publishPlage(list: Cell[], caret: number, source = "vis-a-vis") {
-    let offset = 0;
-    window.BrailleDisplay?.update({
-      text: list.map((cell) => cell.ch).join(""),
-      cells: list.map((cell) => {
-        const textIndex = offset;
-        offset += cell.ch.length;
-        return {
-          dots: cell.dots ?? [],
-          textIndex,
-          kind: cell.dots && cell.dots.length > 0 ? "raw" : "space",
-        };
-      }),
-      cursor: caret,
-      cursorKind: "cell",
-      source,
-      authoritative: false,
-    });
+    const display = displayRef.current;
+    if (source === "clavier") {
+      display.locked = true;
+      display.shown = list;
+      display.offset = 0;
+      flushDisplay();
+      return;
+    }
+    if (display.locked) return;
+    const count = deviceRef.current
+      ? (readLayout(deviceRef.current)?.cellCount ?? 20)
+      : 20;
+    display.shown = list;
+    display.offset = revealOffset(display.offset, caret, list.length, count);
+    flushDisplay();
   }
 
   function commit(next: Cell[], nextCursor: number, publish = true) {
@@ -334,7 +462,11 @@ export function VisAVis() {
     const index = cursorRef.current;
     if (index === 0) return;
     const current = cellsRef.current;
-    commit([...current.slice(0, index - 1), ...current.slice(index)], index - 1, publish);
+    commit(
+      [...current.slice(0, index - 1), ...current.slice(index)],
+      index - 1,
+      publish,
+    );
   }
 
   function delForward() {
@@ -345,21 +477,35 @@ export function VisAVis() {
   }
 
   function move(delta: number) {
-    const next = Math.max(0, Math.min(cellsRef.current.length, cursorRef.current + delta));
+    const next = Math.max(
+      0,
+      Math.min(cellsRef.current.length, cursorRef.current + delta),
+    );
     commit(cellsRef.current, next);
   }
 
   function pushMessage(side: Side, text: string, braille: Cell[] | null) {
     const id = idRef.current;
     idRef.current += 1;
-    setMessages((prev) => [...prev, { id, side, text, cells: braille, at: new Date() }]);
-    setLive(side === "left" ? `Message clavier envoyé. ${text}` : `Message braille envoyé. ${text}`);
-    const aloud = (side === "right" && hearBrailleRef.current) || (side === "left" && hearKeyboardRef.current);
+    setMessages((prev) => [
+      ...prev,
+      { id, side, text, cells: braille, at: new Date() },
+    ]);
+    setLive(
+      side === "left"
+        ? `Message clavier envoyé. ${text}`
+        : `Message braille envoyé. ${text}`,
+    );
+    const aloud =
+      (side === "right" && hearBrailleRef.current) ||
+      (side === "left" && hearKeyboardRef.current);
     if (!aloud) return;
     try {
       speakFrench(text);
     } catch (error) {
-      setSpeechNote(error instanceof Error ? error.message : "Lecture vocale indisponible.");
+      setSpeechNote(
+        error instanceof Error ? error.message : "Lecture vocale indisponible.",
+      );
     }
   }
 
@@ -368,7 +514,8 @@ export function VisAVis() {
       setSpeechNote("Lecture vocale indisponible dans ce navigateur.");
       return;
     }
-    const enabled = which === "left" ? !hearBrailleRef.current : !hearKeyboardRef.current;
+    const enabled =
+      which === "left" ? !hearBrailleRef.current : !hearKeyboardRef.current;
     if (which === "left") {
       hearBrailleRef.current = enabled;
       setHearBraille(enabled);
@@ -381,7 +528,9 @@ export function VisAVis() {
   }
 
   function replayLast(source: Side) {
-    const text = [...messages].reverse().find((message) => message.side === source)?.text;
+    const text = [...messages]
+      .reverse()
+      .find((message) => message.side === source)?.text;
     if (!text) return;
     if (!speechOutputAvailable()) {
       setSpeechNote("Lecture vocale indisponible dans ce navigateur.");
@@ -391,7 +540,9 @@ export function VisAVis() {
       speakFrench(text, true);
       setSpeechNote("");
     } catch (error) {
-      setSpeechNote(error instanceof Error ? error.message : "Lecture vocale indisponible.");
+      setSpeechNote(
+        error instanceof Error ? error.message : "Lecture vocale indisponible.",
+      );
     }
   }
 
@@ -469,71 +620,6 @@ export function VisAVis() {
     sendBraille,
     flashUnknown,
   });
-
-  function cellIndexFor(utf16: number) {
-    let seen = 0;
-    const list = cellsRef.current;
-    for (let i = 0; i < list.length; i++) {
-      if (seen >= utf16) return i;
-      seen += list[i].ch.length;
-    }
-    return list.length;
-  }
-
-  plageActionRef.current = (event: Event) => {
-    const detail = (
-      event as CustomEvent<{
-        action?: string;
-        text?: string | null;
-        textIndex?: number | null;
-        dots?: number[] | null;
-        absoluteCell?: number | null;
-        key?: string | null;
-      }>
-    ).detail;
-    if (!detail) return;
-    const action = detail.action;
-    if (action === "function") {
-      if (detail.key === "F1") {
-        event.preventDefault();
-        apiRef.current.sendBraille();
-      }
-      return;
-    }
-    const writes =
-      action === "insert" ||
-      action === "space" ||
-      action === "backspace" ||
-      action === "home" ||
-      action === "end" ||
-      action === "routing";
-    if (!writes) return;
-    // La plage n’écrit pas dans le textarea clavier, quel que soit le mode.
-    event.preventDefault();
-    if (modeRef.current !== "simulator") return;
-    const dots = Array.isArray(detail.dots)
-      ? detail.dots.filter((dot) => Number.isInteger(dot) && dot >= 1 && dot <= 8)
-      : [];
-    if (action === "insert") {
-      if (dots.length === 0) return;
-      apiRef.current.insertRaw(dots, false);
-    } else if (action === "space") apiRef.current.insertSpace(false);
-    else if (action === "backspace") apiRef.current.backspace(false);
-    else if (action === "home") commit(cellsRef.current, 0, false);
-    else if (action === "end") commit(cellsRef.current, cellsRef.current.length, false);
-    else if (action === "routing") {
-      const index =
-        typeof detail.absoluteCell === "number" && detail.absoluteCell >= 0
-          ? detail.absoluteCell
-          : typeof detail.textIndex === "number" && detail.textIndex >= 0
-            ? cellIndexFor(detail.textIndex)
-            : null;
-      if (index == null) return;
-      commit(cellsRef.current, Math.min(index, cellsRef.current.length), false);
-    } else return;
-    cancelGesture();
-    setActive("braille");
-  };
 
   apiRef.current = {
     setPreview: setPreviewDots,
@@ -636,7 +722,8 @@ export function VisAVis() {
 
   function chordStillHeld(): boolean {
     for (const id of heldRef.current) {
-      if (modeRef.current === "toggle-button" && id.startsWith("ptr-")) continue;
+      if (modeRef.current === "toggle-button" && id.startsWith("ptr-"))
+        continue;
       return true;
     }
     return false;
@@ -651,7 +738,9 @@ export function VisAVis() {
 
   function armPress() {
     if (tempoRef.current === 0) {
-      applyProvisional(tableRef.current.resolveChord(sortedDots(chordRef.current)));
+      applyProvisional(
+        tableRef.current.resolveChord(sortedDots(chordRef.current)),
+      );
       return;
     }
     clearPressTimer();
@@ -682,7 +771,10 @@ export function VisAVis() {
       commit(next, gesture.index + 1);
     } else if (gesture.inserted && !hit) {
       commit(
-        [...cellsRef.current.slice(0, gesture.index), ...cellsRef.current.slice(gesture.index + 1)],
+        [
+          ...cellsRef.current.slice(0, gesture.index),
+          ...cellsRef.current.slice(gesture.index + 1),
+        ],
         gesture.index,
       );
       gesture.inserted = false;
@@ -690,7 +782,11 @@ export function VisAVis() {
       const index = gesture.index;
       const current = cellsRef.current;
       commit(
-        [...current.slice(0, index), { ch: hit.char, dots: hit.dots }, ...current.slice(index)],
+        [
+          ...current.slice(0, index),
+          { ch: hit.char, dots: hit.dots },
+          ...current.slice(index),
+        ],
         index + 1,
       );
       gesture.inserted = true;
@@ -719,7 +815,12 @@ export function VisAVis() {
       return;
     }
 
-    if (current === "press" && tempoRef.current > 0 && pressCommittedRef.current) return;
+    if (
+      current === "press" &&
+      tempoRef.current > 0 &&
+      pressCommittedRef.current
+    )
+      return;
 
     graceRef.current.delete(dot);
     chordRef.current.add(dot);
@@ -907,47 +1008,254 @@ export function VisAVis() {
     },
   };
 
-  useEffect(() => {
-    function onAction(event: Event) {
-      plageActionRef.current(event);
-    }
-    window.addEventListener("braille-display-action", onAction);
-    return () => window.removeEventListener("braille-display-action", onAction);
-  }, []);
+  function markSimulatorWrite() {
+    cancelGesture();
+    setActive("braille");
+  }
+
+  gesturesRef.current = {
+    chord(dots) {
+      if (modeRef.current !== "simulator" || dots.length === 0) return;
+      apiRef.current.insertRaw(dots, false);
+      markSimulatorWrite();
+    },
+    space() {
+      if (modeRef.current !== "simulator") return;
+      apiRef.current.insertSpace(false);
+      markSimulatorWrite();
+    },
+    backspace() {
+      if (modeRef.current !== "simulator") return;
+      apiRef.current.backspace(false);
+      markSimulatorWrite();
+    },
+    home() {
+      displayRef.current.offset = 0;
+      flushDisplay();
+      if (modeRef.current !== "simulator") return;
+      commit(cellsRef.current, 0, false);
+      markSimulatorWrite();
+    },
+    end() {
+      const count = deviceRef.current
+        ? (readLayout(deviceRef.current)?.cellCount ?? 20)
+        : 20;
+      const shown = displayRef.current.shown;
+      displayRef.current.offset = Math.max(0, shown.length - count);
+      flushDisplay();
+      if (modeRef.current !== "simulator") return;
+      commit(cellsRef.current, cellsRef.current.length, false);
+      markSimulatorWrite();
+    },
+    pan(direction) {
+      const count = deviceRef.current
+        ? (readLayout(deviceRef.current)?.cellCount ?? 20)
+        : 20;
+      const display = displayRef.current;
+      const max = Math.max(0, display.shown.length - count);
+      display.offset = Math.max(
+        0,
+        Math.min(max, display.offset + direction * count),
+      );
+      flushDisplay();
+    },
+    route(cell) {
+      if (modeRef.current !== "simulator") return;
+      const index = displayRef.current.offset + cell;
+      commit(
+        cellsRef.current,
+        Math.max(0, Math.min(index, cellsRef.current.length)),
+        false,
+      );
+      markSimulatorWrite();
+    },
+    fn(key) {
+      if (key === 1) apiRef.current.sendBraille();
+    },
+    resize() {
+      flushDisplay();
+    },
+    syncFromField() {
+      if (displayRef.current.locked) flushDisplay();
+      else publishPlage(cellsRef.current, cursorRef.current);
+    },
+  };
 
   leaveSimulatorRef.current = () => {
     if (modeRef.current !== "simulator") return;
     const back = modeBeforeSimulatorRef.current;
     const narrow = window.matchMedia("(max-width: 767px)").matches;
-    const touch = window.matchMedia("(pointer: coarse) and (max-width: 1024px)").matches;
+    const touch = window.matchMedia(
+      "(pointer: coarse) and (max-width: 1024px)",
+    ).matches;
     const fallback: EncodeMode = narrow || touch ? "toggle-button" : "release";
     changeMode(back !== "simulator" ? back : fallback);
   };
 
+  async function requestPlage() {
+    const hid = webHid();
+    if (!hid?.requestDevice) {
+      console.warn("[plage] WebHID indisponible.");
+      return;
+    }
+    try {
+      await hid.requestDevice({ filters: [{ usagePage: BRAILLE_PAGE }] });
+    } catch {
+      console.warn("[plage] choix annulé");
+    }
+    await refreshRef.current();
+  }
+
   useEffect(() => {
-    let linked: boolean | null = null;
+    const session = createHidHost({
+      chord(dots) {
+        gesturesRef.current.chord(dots);
+      },
+      space() {
+        gesturesRef.current.space();
+      },
+      backspace() {
+        gesturesRef.current.backspace();
+      },
+      home() {
+        gesturesRef.current.home();
+      },
+      end() {
+        gesturesRef.current.end();
+      },
+      pan(direction) {
+        gesturesRef.current.pan(direction);
+      },
+      route(cell) {
+        gesturesRef.current.route(cell);
+      },
+      fn(key) {
+        gesturesRef.current.fn(key);
+      },
+      resize() {
+        gesturesRef.current.resize();
+      },
+    });
+
+    let listener: EventListener | null = null;
+    let boundHid: ReturnType<typeof webHid> = null;
+    let onConnect: EventListener | null = null;
+    let onDisconnect: EventListener | null = null;
+    let alive = true;
+
+    function detach() {
+      const device = deviceRef.current;
+      if (device && listener)
+        device.removeEventListener("inputreport", listener);
+      listener = null;
+      deviceRef.current = null;
+      session.reset();
+    }
+
+    function onReport(event: Event) {
+      const report = event as HidInputReportEvent;
+      report.preventDefault();
+      const device = deviceRef.current;
+      if (!device) return;
+      session.report(device, report.reportId, report.data);
+    }
+
+    async function attach(device: HidDevice) {
+      if (deviceRef.current === device) {
+        const before = session.cellCount;
+        const count = session.sync(device);
+        if (count > 0 && count !== before) gesturesRef.current.resize();
+        return;
+      }
+      detach();
+      listener = onReport;
+      device.addEventListener("inputreport", listener);
+      deviceRef.current = device;
+      try {
+        if (!device.opened) await device.open();
+      } catch {
+        console.warn("[plage] ouverture impossible");
+        detach();
+        return;
+      }
+      if (!alive || deviceRef.current !== device) return;
+      session.sync(device);
+      gesturesRef.current.syncFromField();
+    }
+
+    async function refresh() {
+      const hid = webHid();
+      if (!hid?.getDevices) {
+        detach();
+        setPlageLink("absente");
+        leaveSimulatorRef.current();
+        if (linkLogRef.current !== false)
+          console.warn("[plage] aucune plage braille.");
+        linkLogRef.current = false;
+        return;
+      }
+      let devices: HidDevice[] = [];
+      try {
+        devices = await hid.getDevices();
+      } catch {
+        devices = [];
+      }
+      if (!alive) return;
+      const device = pickBraille(devices);
+      if (!device) {
+        detach();
+        setPlageLink("absente");
+        leaveSimulatorRef.current();
+        if (linkLogRef.current !== false)
+          console.warn("[plage] aucune plage braille.");
+        linkLogRef.current = false;
+        return;
+      }
+      setPlageLink("ok");
+      if (linkLogRef.current !== true) console.log("[plage] connectée");
+      linkLogRef.current = true;
+      await attach(device);
+    }
+
+    function bind() {
+      const hid = webHid();
+      if (hid === boundHid && onConnect) return;
+      if (boundHid && onConnect && onDisconnect) {
+        boundHid.removeEventListener("connect", onConnect);
+        boundHid.removeEventListener("disconnect", onDisconnect);
+      }
+      boundHid = hid;
+      if (!hid) {
+        onConnect = null;
+        onDisconnect = null;
+        return;
+      }
+      onConnect = () => {
+        void refresh();
+      };
+      onDisconnect = () => {
+        void refresh();
+      };
+      hid.addEventListener("connect", onConnect);
+      hid.addEventListener("disconnect", onDisconnect);
+    }
+
+    refreshRef.current = refresh;
     function tick() {
-      const ok = typeof window.BrailleDisplay?.update === "function";
-      setPlageLink((current) => {
-        const next = ok ? "ok" : "absente";
-        return current === next ? current : next;
-      });
-      if (!ok) leaveSimulatorRef.current();
-      if (ok && linked !== true) {
-        console.log("[plage] connectée");
-        publishPlage(cellsRef.current, cursorRef.current);
-      }
-      else if (!ok && linked !== false) {
-        console.warn("[plage] BrailleDisplay absent. Recharge l’extension, puis rouvre le panneau Plage.");
-      }
-      linked = ok;
+      bind();
+      void refresh();
     }
     tick();
     const timer = window.setInterval(tick, 1000);
-    window.addEventListener("plage-bridge-ready", tick);
     return () => {
+      alive = false;
       window.clearInterval(timer);
-      window.removeEventListener("plage-bridge-ready", tick);
+      if (boundHid && onConnect && onDisconnect) {
+        boundHid.removeEventListener("connect", onConnect);
+        boundHid.removeEventListener("disconnect", onDisconnect);
+      }
+      detach();
+      refreshRef.current = async () => {};
     };
   }, []);
 
@@ -962,7 +1270,10 @@ export function VisAVis() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  function startResize(side: "left" | "right", event: ReactPointerEvent<HTMLDivElement>) {
+  function startResize(
+    side: "left" | "right",
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) {
     event.preventDefault();
     const pointerId = event.pointerId;
     try {
@@ -971,11 +1282,13 @@ export function VisAVis() {
       /* pointeur synthétique */
     }
     const startX = event.clientX;
-    const startWidth = frameRef.current?.getBoundingClientRect().width ?? frameWidth;
+    const startWidth =
+      frameRef.current?.getBoundingClientRect().width ?? frameWidth;
     const move = (pointerEvent: PointerEvent) => {
       if (pointerEvent.pointerId !== pointerId) return;
       const delta = pointerEvent.clientX - startX;
-      const next = side === "right" ? startWidth + delta * 2 : startWidth - delta * 2;
+      const next =
+        side === "right" ? startWidth + delta * 2 : startWidth - delta * 2;
       setFrameWidth(clampFrameWidth(next));
     };
     const end = (pointerEvent: PointerEvent) => {
@@ -989,12 +1302,18 @@ export function VisAVis() {
     window.addEventListener("pointercancel", end);
   }
 
-  function nudgeFrame(side: "left" | "right", event: ReactKeyboardEvent<HTMLDivElement>) {
+  function nudgeFrame(
+    side: "left" | "right",
+    event: ReactKeyboardEvent<HTMLDivElement>,
+  ) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     const step = event.shiftKey ? 48 : 16;
-    const outward = side === "left" ? event.key === "ArrowLeft" : event.key === "ArrowRight";
-    setFrameWidth((current) => clampFrameWidth(current + (outward ? step : -step)));
+    const outward =
+      side === "left" ? event.key === "ArrowLeft" : event.key === "ArrowRight";
+    setFrameWidth((current) =>
+      clampFrameWidth(current + (outward ? step : -step)),
+    );
   }
 
   useEffect(() => {
@@ -1008,18 +1327,25 @@ export function VisAVis() {
     if (!caret || !field) return;
     const caretRect = caret.getBoundingClientRect();
     const fieldRect = field.getBoundingClientRect();
-    if (caretRect.right > fieldRect.right) field.scrollLeft += caretRect.right - fieldRect.right + 8;
-    else if (caretRect.left < fieldRect.left) field.scrollLeft -= fieldRect.left - caretRect.left + 8;
-    if (caretRect.bottom > fieldRect.bottom) field.scrollTop += caretRect.bottom - fieldRect.bottom + 8;
-    else if (caretRect.top < fieldRect.top) field.scrollTop -= fieldRect.top - caretRect.top + 8;
+    if (caretRect.right > fieldRect.right)
+      field.scrollLeft += caretRect.right - fieldRect.right + 8;
+    else if (caretRect.left < fieldRect.left)
+      field.scrollLeft -= fieldRect.left - caretRect.left + 8;
+    if (caretRect.bottom > fieldRect.bottom)
+      field.scrollTop += caretRect.bottom - fieldRect.bottom + 8;
+    else if (caretRect.top < fieldRect.top)
+      field.scrollTop -= fieldRect.top - caretRect.top + 8;
   }, [cursor, cells, active]);
 
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 767px)");
-    const touch = window.matchMedia("(pointer: coarse) and (max-width: 1024px)");
+    const touch = window.matchMedia(
+      "(pointer: coarse) and (max-width: 1024px)",
+    );
     const apply = () => {
       if (modeTouchedRef.current) return;
-      const next: EncodeMode = narrow.matches || touch.matches ? "toggle-button" : "release";
+      const next: EncodeMode =
+        narrow.matches || touch.matches ? "toggle-button" : "release";
       modeRef.current = next;
       setMode(next);
     };
@@ -1061,8 +1387,10 @@ export function VisAVis() {
       window.removeEventListener("paste", onPaste);
       window.removeEventListener("blur", onWindowBlur);
       if (unknownTimer.current) window.clearTimeout(unknownTimer.current);
-      if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
-      if (releaseTimerRef.current !== null) window.clearTimeout(releaseTimerRef.current);
+      if (pressTimerRef.current !== null)
+        window.clearTimeout(pressTimerRef.current);
+      if (releaseTimerRef.current !== null)
+        window.clearTimeout(releaseTimerRef.current);
     };
   }, []);
 
@@ -1076,9 +1404,17 @@ export function VisAVis() {
     else brailleRef.current?.focus();
   }
 
-  function focusPane(field: "keyboard" | "braille", event: ReactPointerEvent<HTMLElement>) {
+  function focusPane(
+    field: "keyboard" | "braille",
+    event: ReactPointerEvent<HTMLElement>,
+  ) {
     const target = event.target as HTMLElement;
-    if (target.closest("button, textarea, select, a, input, summary, [role='textbox']")) return;
+    if (
+      target.closest(
+        "button, textarea, select, a, input, summary, [role='textbox']",
+      )
+    )
+      return;
     event.preventDefault();
     if (field === "keyboard") keyboardRef.current?.focus();
     else brailleRef.current?.focus();
@@ -1091,9 +1427,13 @@ export function VisAVis() {
 
   const signByChar = new Map(table.signs.map((sign) => [sign.char, sign]));
   const chart = chartFor(table.signs);
-  const pending = previewDots.length > 0 ? table.resolveChord(previewDots) : null;
-  const tempoLabel = PRESS_TEMPOS.find((entry) => entry.ms === tempo)?.label ?? "Immédiat";
-  const keyboardChord = mode === "toggle-button" && previewDots.some((dot) => !toggleDots.includes(dot));
+  const pending =
+    previewDots.length > 0 ? table.resolveChord(previewDots) : null;
+  const tempoLabel =
+    PRESS_TEMPOS.find((entry) => entry.ms === tempo)?.label ?? "Immédiat";
+  const keyboardChord =
+    mode === "toggle-button" &&
+    previewDots.some((dot) => !toggleDots.includes(dot));
   const status = unknown
     ? "Accord inconnu."
     : previewDots.length === 0
@@ -1111,7 +1451,11 @@ export function VisAVis() {
   const keyboardBlank = draft.trim() === "";
 
   return (
-    <div data-plage-manual data-plage-app="vis-a-vis" className="flex h-dvh justify-center overflow-hidden bg-bg">
+    <div
+      data-plage-manual
+      data-plage-app="vis-a-vis"
+      className="flex h-dvh justify-center overflow-hidden bg-bg"
+    >
       <div
         ref={frameRef}
         style={{ "--vv-frame": `${frameWidth}px` } as CSSProperties}
@@ -1145,513 +1489,674 @@ export function VisAVis() {
         >
           <span className="vv-edge pointer-events-none absolute inset-y-0 right-0 w-[3px]" />
         </div>
-      <p className="sr-only" aria-live="polite">
-        {live}
-      </p>
-      <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="inline-flex shrink-0 rounded-lg border border-border bg-surface p-2" aria-hidden="true">
-            <DotGrid dots={[1, 2, 3, 6]} />
-          </span>
-          <div className="min-w-0">
-            <h1 className="font-serif text-2xl leading-none">Vis-à-vis</h1>
-            <p className="mt-1 text-sm leading-snug text-muted">Conversation locale, sans mémoire.</p>
+        <p className="sr-only" aria-live="polite">
+          {live}
+        </p>
+        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className="inline-flex shrink-0 rounded-lg border border-border bg-surface p-2"
+              aria-hidden="true"
+            >
+              <DotGrid dots={[1, 2, 3, 6]} />
+            </span>
+            <div className="min-w-0">
+              <h1 className="font-serif text-2xl leading-none">Vis-à-vis</h1>
+              <p className="mt-1 text-sm leading-snug text-muted">
+                Conversation locale, sans mémoire.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="toggle-theme"
+            aria-label={
+              theme === "dark"
+                ? "Activer le thème clair"
+                : "Activer le thème sombre"
+            }
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-fg"
+          >
+            {theme === "dark" ? (
+              <Sun className="size-5" aria-hidden="true" />
+            ) : (
+              <Moon className="size-5" aria-hidden="true" />
+            )}
+          </button>
+        </header>
+
+        <div
+          data-testid="speech-bar"
+          className="grid shrink-0 grid-cols-2 gap-3 border-b border-border px-4 py-3"
+        >
+          <div className="flex min-w-0 gap-2">
+            <button
+              type="button"
+              data-testid="keyboard-speech-out"
+              aria-pressed={hearBraille}
+              aria-label="Sortie vocale du braille"
+              onClick={() => toggleSpeech("left")}
+              className={
+                "h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium " +
+                (hearBraille
+                  ? "bg-accent text-accent-fg"
+                  : "border border-border")
+              }
+            >
+              Sortie vocale
+            </button>
+            <button
+              type="button"
+              data-testid="keyboard-replay"
+              aria-label="Rejouer le dernier message braille"
+              disabled={!messages.some((message) => message.side === "right")}
+              onClick={() => replayLast("right")}
+              className="h-11 min-w-0 flex-1 rounded-lg border border-border px-2 text-sm font-medium"
+            >
+              Rejouer
+            </button>
+          </div>
+          <div className="flex min-w-0 gap-2">
+            <button
+              type="button"
+              data-testid="braille-speech-out"
+              aria-pressed={hearKeyboard}
+              aria-label="Sortie vocale du clavier"
+              onClick={() => toggleSpeech("right")}
+              className={
+                "h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium " +
+                (hearKeyboard
+                  ? "bg-accent text-accent-fg"
+                  : "border border-border")
+              }
+            >
+              Sortie vocale
+            </button>
+            <button
+              type="button"
+              data-testid="braille-replay"
+              aria-label="Rejouer le dernier message clavier"
+              disabled={!messages.some((message) => message.side === "left")}
+              onClick={() => replayLast("left")}
+              className="h-11 min-w-0 flex-1 rounded-lg border border-border px-2 text-sm font-medium"
+            >
+              Rejouer
+            </button>
+          </div>
+          {speechNote ? (
+            <p
+              className="col-span-2 text-xs leading-snug text-muted"
+              role="status"
+            >
+              {speechNote}
+            </p>
+          ) : null}
+        </div>
+
+        <div
+          ref={logRef}
+          data-testid="log"
+          className="flex min-h-40 flex-1 flex-col overflow-y-auto"
+        >
+          <div className="mt-auto flex flex-col gap-4 px-4 py-6">
+            {messages.length === 0 ? (
+              <div className="mx-auto max-w-md py-8 text-center">
+                <p className="font-serif text-xl">Rien pour l’instant</p>
+                <p className="mt-2 text-sm leading-relaxed text-muted">
+                  Le clavier pose ses messages à gauche. Le braille, à droite.
+                  Rien n’est enregistré : un rechargement efface la
+                  conversation.
+                </p>
+              </div>
+            ) : (
+              messages.map((message) => (
+                <article
+                  key={message.id}
+                  data-testid="message"
+                  data-side={message.side}
+                  data-text={message.text}
+                  className={
+                    "vv-msg flex w-full " +
+                    (message.side === "left" ? "justify-start" : "justify-end")
+                  }
+                >
+                  <div className="w-fit max-w-full">
+                    <div
+                      className={
+                        "mb-1 flex items-baseline gap-2 " +
+                        (message.side === "right"
+                          ? "justify-end"
+                          : "justify-start")
+                      }
+                    >
+                      <span className="text-xs font-medium tracking-wide text-muted uppercase">
+                        {message.side === "left" ? "Clavier" : "Braille"}
+                      </span>
+                      <time
+                        className="text-xs text-muted"
+                        dateTime={message.at.toISOString()}
+                      >
+                        {formatTime(message.at)}
+                      </time>
+                    </div>
+                    <div
+                      className={
+                        "rounded-2xl border px-3 py-2 " +
+                        (message.side === "right"
+                          ? "border-accent bg-bubble-right"
+                          : "border-border bg-surface")
+                      }
+                    >
+                      {message.side === "right" && message.cells ? (
+                        <>
+                          <span className="sr-only">{message.text}</span>
+                          <div className="flex flex-wrap items-end gap-x-1 gap-y-2">
+                            {message.cells.map((cell, index) => (
+                              <Glyph key={index} cell={cell} />
+                            ))}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <p className="font-serif text-base leading-relaxed wrap-break-word whitespace-pre-wrap">
+                            {message.text}
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))
+            )}
           </div>
         </div>
-        <button
-          type="button"
-          data-testid="toggle-theme"
-          aria-label={theme === "dark" ? "Activer le thème clair" : "Activer le thème sombre"}
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-          className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-fg"
-        >
-          {theme === "dark" ? <Sun className="size-5" aria-hidden="true" /> : <Moon className="size-5" aria-hidden="true" />}
-        </button>
-      </header>
 
-      <div data-testid="speech-bar" className="grid shrink-0 grid-cols-2 gap-3 border-b border-border px-4 py-3">
-        <div className="flex min-w-0 gap-2">
-          <button
-            type="button"
-            data-testid="keyboard-speech-out"
-            aria-pressed={hearBraille}
-            aria-label="Sortie vocale du braille"
-            onClick={() => toggleSpeech("left")}
-            className={
-              "h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium " +
-              (hearBraille ? "bg-accent text-accent-fg" : "border border-border")
-            }
-          >
-            Sortie vocale
-          </button>
-          <button
-            type="button"
-            data-testid="keyboard-replay"
-            aria-label="Rejouer le dernier message braille"
-            disabled={!messages.some((message) => message.side === "right")}
-            onClick={() => replayLast("right")}
-            className="h-11 min-w-0 flex-1 rounded-lg border border-border px-2 text-sm font-medium"
-          >
-            Rejouer
-          </button>
-        </div>
-        <div className="flex min-w-0 gap-2">
-          <button
-            type="button"
-            data-testid="braille-speech-out"
-            aria-pressed={hearKeyboard}
-            aria-label="Sortie vocale du clavier"
-            onClick={() => toggleSpeech("right")}
-            className={
-              "h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium " +
-              (hearKeyboard ? "bg-accent text-accent-fg" : "border border-border")
-            }
-          >
-            Sortie vocale
-          </button>
-          <button
-            type="button"
-            data-testid="braille-replay"
-            aria-label="Rejouer le dernier message clavier"
-            disabled={!messages.some((message) => message.side === "left")}
-            onClick={() => replayLast("left")}
-            className="h-11 min-w-0 flex-1 rounded-lg border border-border px-2 text-sm font-medium"
-          >
-            Rejouer
-          </button>
-        </div>
-        {speechNote ? (
-          <p className="col-span-2 text-xs leading-snug text-muted" role="status">
-            {speechNote}
-          </p>
-        ) : null}
-      </div>
-
-      <div ref={logRef} data-testid="log" className="flex min-h-40 flex-1 flex-col overflow-y-auto">
-        <div className="mt-auto flex flex-col gap-4 px-4 py-6">
-          {messages.length === 0 ? (
-            <div className="mx-auto max-w-md py-8 text-center">
-              <p className="font-serif text-xl">Rien pour l’instant</p>
-              <p className="mt-2 text-sm leading-relaxed text-muted">
-                Le clavier pose ses messages à gauche. Le braille, à droite. Rien n’est enregistré : un
-                rechargement efface la conversation.
-              </p>
-            </div>
-          ) : (
-            messages.map((message) => (
-              <article
-                key={message.id}
-                data-testid="message"
-                data-side={message.side}
-                data-text={message.text}
-                className={
-                  "vv-msg flex w-full " + (message.side === "left" ? "justify-start" : "justify-end")
-                }
-              >
-                <div className="w-fit max-w-full">
-                  <div
-                    className={
-                      "mb-1 flex items-baseline gap-2 " +
-                      (message.side === "right" ? "justify-end" : "justify-start")
-                    }
-                  >
-                    <span className="text-xs font-medium tracking-wide text-muted uppercase">
-                      {message.side === "left" ? "Clavier" : "Braille"}
-                    </span>
-                    <time className="text-xs text-muted" dateTime={message.at.toISOString()}>
-                      {formatTime(message.at)}
-                    </time>
-                  </div>
-                  <div
-                    className={
-                      "rounded-2xl border px-3 py-2 " +
-                      (message.side === "right"
-                        ? "border-accent bg-bubble-right"
-                        : "border-border bg-surface")
-                    }
-                  >
-                    {message.side === "right" && message.cells ? (
-                      <>
-                        <span className="sr-only">{message.text}</span>
-                        <div className="flex flex-wrap items-end gap-x-1 gap-y-2">
-                          {message.cells.map((cell, index) => (
-                            <Glyph key={index} cell={cell} />
-                          ))}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <p className="font-serif text-base leading-relaxed wrap-break-word whitespace-pre-wrap">
-                          {message.text}
-                        </p>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </article>
-            ))
-          )}
-        </div>
-      </div>
-
-      <div className="max-h-[68dvh] shrink-0 overflow-y-auto border-t border-border">
-        <div className="px-4 pt-3 pb-3">
-        <button
-          type="button"
-          data-testid="toggle-focus"
-          onClick={toggleFocus}
-          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-accent-fg"
-        >
-          <ArrowLeftRight className="size-5" aria-hidden="true" />
-          {lastField === "braille" ? "Basculer vers le clavier" : "Basculer vers le braille"}
-        </button>
-
-        <div className="mt-3 grid grid-cols-2 items-stretch gap-3">
-          <section
-            onPointerDown={(event) => focusPane("keyboard", event)}
-            className={
-              "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
-              (active === "keyboard" ? "border-accent" : "border-border")
-            }
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
-                Clavier
-                <span className="ml-2 font-normal normal-case tracking-normal">
-                  {plageLink === "ok" ? "Plage connectée" : plageLink === "absente" ? "Plage absente" : "Plage…"}
-                </span>
-              </h2>
-              {active === "keyboard" ? (
-                <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg">
-                  Actif
-                </span>
-              ) : (
-                <span className="text-xs text-muted">à gauche</span>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-testid="keyboard-listen"
-                aria-pressed={voice.phase !== "idle" && voice.mode === "once"}
-                disabled={voice.phase !== "idle" && voice.mode !== "once"}
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => (voice.phase === "idle" ? voice.listen() : voice.stop())}
-                className={
-                  "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
-                  (voice.phase !== "idle" && voice.mode === "once"
-                    ? "bg-accent text-accent-fg"
-                    : "border border-border")
-                }
-              >
-                {voice.phase !== "idle" && voice.mode === "once" ? "Arrêter" : "Écouter"}
-              </button>
-              <button
-                type="button"
-                data-testid="keyboard-listen-continuous"
-                aria-pressed={voice.phase !== "idle" && voice.mode === "continuous"}
-                disabled={voice.phase !== "idle" && voice.mode !== "continuous"}
-                onPointerDown={(event) => event.preventDefault()}
-                onClick={() => (voice.phase === "idle" ? voice.listenContinuous() : voice.stop())}
-                className={
-                  "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
-                  (voice.phase !== "idle" && voice.mode === "continuous"
-                    ? "bg-accent text-accent-fg"
-                    : "border border-border")
-                }
-              >
-                {voice.phase !== "idle" && voice.mode === "continuous" ? "Arrêter" : "Écoute continue"}
-              </button>
-            </div>
-            {insecureContext ? (
-              <p className="text-xs leading-snug text-muted">
-                Le micro est bloqué sur cette adresse. Ouvrez http://localhost:8080/.
-              </p>
-            ) : null}
-            <p className="text-xs leading-snug text-muted">
-              Reconnaissance en français, dans l’application. Le modèle se télécharge au premier usage, puis l’audio reste ici. Écouter transcrit à l’arrêt. Écoute continue affiche le texte dès qu’une phrase est reconnue.
-            </p>
-            {voice.status ? (
-              <p data-testid="keyboard-voice-status" className="text-xs leading-snug text-muted" aria-live="polite">
-                {voice.status}
-              </p>
-            ) : null}
-            <textarea
-              ref={keyboardRef}
-              data-testid="keyboard-input"
-              value={draft}
-              rows={2}
-              aria-label="Saisie clavier"
-              placeholder="Écrire au clavier…"
-              spellCheck={false}
-              autoCapitalize="off"
-              autoCorrect="off"
-              onChange={(event) => updateDraft(event.target.value)}
-              onFocus={() => {
-                remember("keyboard");
-                setActive("keyboard");
-              }}
-              onBlur={() => setActive((current) => (current === "keyboard" ? null : current))}
-              onKeyDown={(event) => {
-                if (event.code !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-                event.preventDefault();
-                sendKeyboard();
-              }}
-              className="min-h-16 w-full resize-none bg-transparent font-serif text-base leading-relaxed text-fg outline-none placeholder:text-muted"
-            />
+        <div className="max-h-[68dvh] shrink-0 overflow-y-auto border-t border-border">
+          <div className="px-4 pt-3 pb-3">
             <button
               type="button"
-              data-testid="keyboard-send"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={sendKeyboard}
-              disabled={keyboardBlank}
-              className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
+              data-testid="toggle-focus"
+              onClick={toggleFocus}
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-accent-fg"
             >
-              Envoyer
+              <ArrowLeftRight className="size-5" aria-hidden="true" />
+              {lastField === "braille"
+                ? "Basculer vers le clavier"
+                : "Basculer vers le braille"}
             </button>
-          </section>
 
-          <section
-            onPointerDown={(event) => focusPane("braille", event)}
-            className={
-              "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
-              (active === "braille" ? "border-accent" : "border-border")
-            }
-          >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-medium tracking-wide text-muted uppercase">Braille</h2>
-              {active === "braille" ? (
-                <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg">
-                  Actif
-                </span>
-              ) : (
-                <span className="text-xs text-muted">à droite</span>
-              )}
-            </div>
-            <p
-              data-testid="braille-status"
-              className={"text-xs leading-snug " + (unknown ? "text-fg" : "text-muted")}
-            >
-              <span className="font-serif text-lg leading-none text-fg">
-                {pending ? pending.char : "·"}
-              </span>
-              <span className="mt-1 block">{status}</span>
-            </p>
-            <div className="flex items-center gap-2">
-              {mode !== "simulator" ? <ChordCell dots={previewDots} char={pending?.char ?? ""} /> : null}
-              <div
-              ref={brailleRef}
-              data-testid="braille-input"
-              role="textbox"
-              aria-multiline="false"
-              aria-label="Saisie braille par accords"
-              tabIndex={0}
-              onFocus={() => {
-                focusedRef.current = true;
-                remember("braille");
-                setActive("braille");
-              }}
-              onBlur={(event) => {
-                const next = event.relatedTarget as HTMLElement | null;
-                if (next?.closest("[data-chord-control]")) return;
-                focusedRef.current = false;
-                cancelGesture();
-                setActive((current) => (current === "braille" ? null : current));
-              }}
-              onMouseDown={(event) => {
-                const target = event.target as HTMLElement;
-                if (target.closest("[data-glyph]")) return;
-                event.preventDefault();
-                placeCursor(cellsRef.current.length);
-              }}
-              className="max-h-28 min-h-16 min-w-0 flex-1 overflow-auto rounded-lg outline-none"
-            >
-              <div className="flex min-h-16 flex-wrap items-end gap-x-1 gap-y-2">
-                {active === "braille" && cells.length === 0 && cursor === 0 ? (
-                  <span className="vv-caret" ref={caretRef} aria-hidden="true" />
-                ) : null}
-                {cells.length === 0 ? (
-                  <span className="font-serif text-base text-muted">Accord braille…</span>
-                ) : null}
-                {cells.map((cell, index) => (
-                  <span key={index} className="inline-flex items-end">
-                    {active === "braille" && cursor === index ? (
-                      <span className="vv-caret" ref={caretRef} aria-hidden="true" />
-                    ) : null}
-                    <span
-                      data-glyph
-                      data-char={cell.ch}
-                      onMouseDown={(event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        const after = event.clientX >= rect.left + rect.width / 2;
-                        placeCursor(after ? index + 1 : index);
+            <div className="mt-3 grid grid-cols-2 items-stretch gap-3">
+              <section
+                onPointerDown={(event) => focusPane("keyboard", event)}
+                className={
+                  "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
+                  (active === "keyboard" ? "border-accent" : "border-border")
+                }
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
+                    Clavier
+                    <button
+                      type="button"
+                      data-testid="plage-link"
+                      disabled={plageLink === "attente"}
+                      title="Choisir une plage braille"
+                      aria-label="Choisir une plage braille"
+                      onClick={() => {
+                        void requestPlage();
                       }}
+                      className="ml-2 border-0 bg-transparent p-0 font-normal normal-case tracking-normal text-inherit disabled:opacity-60"
                     >
-                      <Glyph cell={cell} />
+                      {plageLink === "ok"
+                        ? "Plage connectée"
+                        : plageLink === "absente"
+                          ? "Plage absente"
+                          : "Plage…"}
+                    </button>
+                  </h2>
+                  {active === "keyboard" ? (
+                    <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg">
+                      Actif
                     </span>
-                  </span>
-                ))}
-                {active === "braille" && cells.length > 0 && cursor === cells.length ? (
-                  <span className="vv-caret" ref={caretRef} aria-hidden="true" />
-                ) : null}
-              </div>
-            </div>
-            </div>
-            <button
-              type="button"
-              data-testid="braille-send"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={sendBraille}
-              disabled={brailleBlank}
-              className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
-            >
-              Envoyer
-            </button>
-          </section>
-        </div>
-
-        <div className={"mt-3 grid gap-2 " + (mode === "press" || BRAILLE_TABLES.length > 1 ? "sm:grid-cols-2" : "")}>
-          {BRAILLE_TABLES.length > 1 ? (
-            <label className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium tracking-wide text-muted uppercase">Table</span>
-              <select
-                data-testid="braille-table"
-                value={table.id}
-                onChange={(event) => setTableId(event.target.value)}
-                className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
-              >
-                {BRAILLE_TABLES.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {tableChoiceLabel(entry)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          <label className="flex min-w-0 flex-col gap-1">
-            <span className="text-xs font-medium tracking-wide text-muted uppercase">Mode braille</span>
-            <select
-              data-testid="braille-mode"
-              value={mode}
-              onChange={(event) => changeMode(event.target.value as EncodeMode)}
-              className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
-            >
-              {ENCODE_MODES.filter((entry) => entry.id !== "simulator" || plageLink === "ok").map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {mode === "press" ? (
-            <label className="flex min-w-0 flex-col gap-1">
-              <span className="text-xs font-medium tracking-wide text-muted uppercase">Tempo d’appui</span>
-              <select
-                data-testid="braille-tempo"
-                value={tempo}
-                onChange={(event) => changeTempo(Number(event.target.value))}
-                className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
-              >
-                {PRESS_TEMPOS.map((entry) => (
-                  <option key={entry.ms} value={entry.ms}>
-                    {entry.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-        </div>
-
-        <div className="mt-3 grid grid-cols-4 gap-2 sm:mx-auto sm:max-w-md sm:grid-cols-8">
-          {CHORD_KEYS.map((key) => {
-            const latched =
-              (mode === "toggle-release" || mode === "toggle-button") && previewDots.includes(key.dot);
-            return (
-            <button
-              key={key.code}
-              type="button"
-              tabIndex={-1}
-              data-chord-control
-              data-testid={`dot-${key.dot}`}
-              data-down={latched ? "1" : "0"}
-              aria-pressed={latched}
-              aria-label={`Point ${key.dot}`}
-              disabled={mode !== "toggle-button"}
-              onPointerDown={(event) => {
-                if (mode !== "toggle-button") return;
-                event.preventDefault();
-                try {
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                } catch {
-                  /* événement non capturable */
-                }
-                pressSource(`ptr-${event.pointerId}`, key.dot);
-              }}
-              onPointerUp={(event) => releaseSource(`ptr-${event.pointerId}`)}
-              onPointerCancel={(event) => releaseSource(`ptr-${event.pointerId}`)}
-              className="chord-key flex h-11 touch-none flex-col items-center justify-center rounded-lg border border-border bg-bg select-none"
-            >
-              <span className="text-sm leading-none font-medium">{key.qwerty}</span>
-              <span className="mt-1 text-xs">{key.dot}</span>
-            </button>
-            );
-          })}
-        </div>
-        {mode === "toggle-button" ? (
-          <button
-            type="button"
-            data-chord-control
-            data-testid="braille-encode"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={encodeToggles}
-            disabled={toggleDots.length === 0}
-            className="mt-2 h-11 w-full rounded-lg bg-accent text-sm font-semibold text-accent-fg"
-          >
-            Encoder
-          </button>
-        ) : null}
-        <p className="mt-2 text-xs leading-snug text-muted">
-          Les points à l'écran ne se touchent qu'en mode interrupteurs au bouton. Le point 7, dans le même accord, donne la majuscule. Le point 8, dans le même accord, donne l’accent ou le signe. AZERTY : Q S D F et J K L M. Le mode Simulateur n’apparaît que si Plage est connectée. Un accord reçu est alors traduit avec la table choisie. L’envoi du clavier transmet les accords de ce texte, selon la même table. Retour du clavier principal envoie le champ qui a le focus, sans le déplacer. F1 de Plage envoie le braille. Entrée du pavé numérique fait de même quand le mapping Plage est actif.
-        </p>
-        </div>
-
-        <details className="group border-t border-border">
-          <summary className="flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium">
-            Table {tableChoiceLabel(table)}
-            <ChevronDown className="size-4 text-muted group-open:rotate-180" aria-hidden="true" />
-          </summary>
-          <div className="flex flex-col gap-4 px-4 pb-4">
-            {chart.map((section) => (
-              <section key={section.label}>
-                <h3 className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">{section.label}</h3>
-                <div className="grid grid-cols-10 gap-0.5 sm:gap-1">
-                  {section.rows.flat().map((char, index) =>
-                    char && signByChar.has(char) ? (
-                      <button
-                        key={`${section.label}-${index}`}
-                        type="button"
-                        data-chart-char={char}
-                        title={`Points ${signByChar.get(char)?.dots.join("-") ?? ""}`}
-                        aria-label={`Insérer ${char}`}
-                        onPointerDown={(event) => event.preventDefault()}
-                        onClick={() => insertFromChart(char)}
-                        className="flex min-w-0 flex-col items-center gap-1 rounded-md border border-border bg-surface py-1 hover:border-accent"
-                      >
-                        <DotGrid dots={signByChar.get(char)?.dots ?? []} compact />
-                        <span className="font-serif text-sm leading-none">{char}</span>
-                      </button>
-                    ) : (
-                      <span key={`${section.label}-vide-${index}`} aria-hidden="true" />
-                    ),
+                  ) : (
+                    <span className="text-xs text-muted">à gauche</span>
                   )}
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="keyboard-listen"
+                    aria-pressed={
+                      voice.phase !== "idle" && voice.mode === "once"
+                    }
+                    disabled={voice.phase !== "idle" && voice.mode !== "once"}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() =>
+                      voice.phase === "idle" ? voice.listen() : voice.stop()
+                    }
+                    className={
+                      "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
+                      (voice.phase !== "idle" && voice.mode === "once"
+                        ? "bg-accent text-accent-fg"
+                        : "border border-border")
+                    }
+                  >
+                    {voice.phase !== "idle" && voice.mode === "once"
+                      ? "Arrêter"
+                      : "Écouter"}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="keyboard-listen-continuous"
+                    aria-pressed={
+                      voice.phase !== "idle" && voice.mode === "continuous"
+                    }
+                    disabled={
+                      voice.phase !== "idle" && voice.mode !== "continuous"
+                    }
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() =>
+                      voice.phase === "idle"
+                        ? voice.listenContinuous()
+                        : voice.stop()
+                    }
+                    className={
+                      "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
+                      (voice.phase !== "idle" && voice.mode === "continuous"
+                        ? "bg-accent text-accent-fg"
+                        : "border border-border")
+                    }
+                  >
+                    {voice.phase !== "idle" && voice.mode === "continuous"
+                      ? "Arrêter"
+                      : "Écoute continue"}
+                  </button>
+                </div>
+                {insecureContext ? (
+                  <p className="text-xs leading-snug text-muted">
+                    Le micro est bloqué sur cette adresse. Ouvrez
+                    http://localhost:8080/.
+                  </p>
+                ) : null}
+                <p className="text-xs leading-snug text-muted">
+                  Reconnaissance en français, dans l’application. Le modèle se
+                  télécharge au premier usage, puis l’audio reste ici. Écouter
+                  transcrit à l’arrêt. Écoute continue affiche le texte dès
+                  qu’une phrase est reconnue.
+                </p>
+                {voice.status ? (
+                  <p
+                    data-testid="keyboard-voice-status"
+                    className="text-xs leading-snug text-muted"
+                    aria-live="polite"
+                  >
+                    {voice.status}
+                  </p>
+                ) : null}
+                <textarea
+                  ref={keyboardRef}
+                  data-testid="keyboard-input"
+                  value={draft}
+                  rows={2}
+                  aria-label="Saisie clavier"
+                  placeholder="Écrire au clavier…"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  onChange={(event) => updateDraft(event.target.value)}
+                  onFocus={() => {
+                    remember("keyboard");
+                    setActive("keyboard");
+                  }}
+                  onBlur={() =>
+                    setActive((current) =>
+                      current === "keyboard" ? null : current,
+                    )
+                  }
+                  onKeyDown={(event) => {
+                    if (
+                      event.code !== "Enter" ||
+                      event.shiftKey ||
+                      event.nativeEvent.isComposing
+                    )
+                      return;
+                    event.preventDefault();
+                    sendKeyboard();
+                  }}
+                  className="min-h-16 w-full resize-none bg-transparent font-serif text-base leading-relaxed text-fg outline-none placeholder:text-muted"
+                />
+                <button
+                  type="button"
+                  data-testid="keyboard-send"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={sendKeyboard}
+                  disabled={keyboardBlank}
+                  className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
+                >
+                  Envoyer
+                </button>
               </section>
-            ))}
+
+              <section
+                onPointerDown={(event) => focusPane("braille", event)}
+                className={
+                  "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
+                  (active === "braille" ? "border-accent" : "border-border")
+                }
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
+                    Braille
+                  </h2>
+                  {active === "braille" ? (
+                    <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg">
+                      Actif
+                    </span>
+                  ) : (
+                    <span className="text-xs text-muted">à droite</span>
+                  )}
+                </div>
+                <p
+                  data-testid="braille-status"
+                  className={
+                    "text-xs leading-snug " +
+                    (unknown ? "text-fg" : "text-muted")
+                  }
+                >
+                  <span className="font-serif text-lg leading-none text-fg">
+                    {pending ? pending.char : "·"}
+                  </span>
+                  <span className="mt-1 block">{status}</span>
+                </p>
+                <div className="flex items-center gap-2">
+                  {mode !== "simulator" ? (
+                    <ChordCell dots={previewDots} char={pending?.char ?? ""} />
+                  ) : null}
+                  <div
+                    ref={brailleRef}
+                    data-testid="braille-input"
+                    role="textbox"
+                    aria-multiline="false"
+                    aria-label="Saisie braille par accords"
+                    tabIndex={0}
+                    onFocus={() => {
+                      focusedRef.current = true;
+                      remember("braille");
+                      setActive("braille");
+                    }}
+                    onBlur={(event) => {
+                      const next = event.relatedTarget as HTMLElement | null;
+                      if (next?.closest("[data-chord-control]")) return;
+                      focusedRef.current = false;
+                      cancelGesture();
+                      setActive((current) =>
+                        current === "braille" ? null : current,
+                      );
+                    }}
+                    onMouseDown={(event) => {
+                      const target = event.target as HTMLElement;
+                      if (target.closest("[data-glyph]")) return;
+                      event.preventDefault();
+                      placeCursor(cellsRef.current.length);
+                    }}
+                    className="max-h-28 min-h-16 min-w-0 flex-1 overflow-auto rounded-lg outline-none"
+                  >
+                    <div className="flex min-h-16 flex-wrap items-end gap-x-1 gap-y-2">
+                      {active === "braille" &&
+                      cells.length === 0 &&
+                      cursor === 0 ? (
+                        <span
+                          className="vv-caret"
+                          ref={caretRef}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      {cells.length === 0 ? (
+                        <span className="font-serif text-base text-muted">
+                          Accord braille…
+                        </span>
+                      ) : null}
+                      {cells.map((cell, index) => (
+                        <span key={index} className="inline-flex items-end">
+                          {active === "braille" && cursor === index ? (
+                            <span
+                              className="vv-caret"
+                              ref={caretRef}
+                              aria-hidden="true"
+                            />
+                          ) : null}
+                          <span
+                            data-glyph
+                            data-char={cell.ch}
+                            onMouseDown={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              const rect =
+                                event.currentTarget.getBoundingClientRect();
+                              const after =
+                                event.clientX >= rect.left + rect.width / 2;
+                              placeCursor(after ? index + 1 : index);
+                            }}
+                          >
+                            <Glyph cell={cell} />
+                          </span>
+                        </span>
+                      ))}
+                      {active === "braille" &&
+                      cells.length > 0 &&
+                      cursor === cells.length ? (
+                        <span
+                          className="vv-caret"
+                          ref={caretRef}
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="braille-send"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={sendBraille}
+                  disabled={brailleBlank}
+                  className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
+                >
+                  Envoyer
+                </button>
+              </section>
+            </div>
+
+            <div
+              className={
+                "mt-3 grid gap-2 " +
+                (mode === "press" || BRAILLE_TABLES.length > 1
+                  ? "sm:grid-cols-2"
+                  : "")
+              }
+            >
+              {BRAILLE_TABLES.length > 1 ? (
+                <label className="flex min-w-0 flex-col gap-1">
+                  <span className="text-xs font-medium tracking-wide text-muted uppercase">
+                    Table
+                  </span>
+                  <select
+                    data-testid="braille-table"
+                    value={table.id}
+                    onChange={(event) => setTableId(event.target.value)}
+                    className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
+                  >
+                    {BRAILLE_TABLES.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {tableChoiceLabel(entry)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <label className="flex min-w-0 flex-col gap-1">
+                <span className="text-xs font-medium tracking-wide text-muted uppercase">
+                  Mode braille
+                </span>
+                <select
+                  data-testid="braille-mode"
+                  value={mode}
+                  onChange={(event) =>
+                    changeMode(event.target.value as EncodeMode)
+                  }
+                  className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
+                >
+                  {ENCODE_MODES.filter(
+                    (entry) => entry.id !== "simulator" || plageLink === "ok",
+                  ).map((entry) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {mode === "press" ? (
+                <label className="flex min-w-0 flex-col gap-1">
+                  <span className="text-xs font-medium tracking-wide text-muted uppercase">
+                    Tempo d’appui
+                  </span>
+                  <select
+                    data-testid="braille-tempo"
+                    value={tempo}
+                    onChange={(event) =>
+                      changeTempo(Number(event.target.value))
+                    }
+                    className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
+                  >
+                    {PRESS_TEMPOS.map((entry) => (
+                      <option key={entry.ms} value={entry.ms}>
+                        {entry.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+
+            <div className="mt-3 grid grid-cols-4 gap-2 sm:mx-auto sm:max-w-md sm:grid-cols-8">
+              {CHORD_KEYS.map((key) => {
+                const latched =
+                  (mode === "toggle-release" || mode === "toggle-button") &&
+                  previewDots.includes(key.dot);
+                return (
+                  <button
+                    key={key.code}
+                    type="button"
+                    tabIndex={-1}
+                    data-chord-control
+                    data-testid={`dot-${key.dot}`}
+                    data-down={latched ? "1" : "0"}
+                    aria-pressed={latched}
+                    aria-label={`Point ${key.dot}`}
+                    disabled={mode !== "toggle-button"}
+                    onPointerDown={(event) => {
+                      if (mode !== "toggle-button") return;
+                      event.preventDefault();
+                      try {
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                      } catch {
+                        /* événement non capturable */
+                      }
+                      pressSource(`ptr-${event.pointerId}`, key.dot);
+                    }}
+                    onPointerUp={(event) =>
+                      releaseSource(`ptr-${event.pointerId}`)
+                    }
+                    onPointerCancel={(event) =>
+                      releaseSource(`ptr-${event.pointerId}`)
+                    }
+                    className="chord-key flex h-11 touch-none flex-col items-center justify-center rounded-lg border border-border bg-bg select-none"
+                  >
+                    <span className="text-sm leading-none font-medium">
+                      {key.qwerty}
+                    </span>
+                    <span className="mt-1 text-xs">{key.dot}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {mode === "toggle-button" ? (
+              <button
+                type="button"
+                data-chord-control
+                data-testid="braille-encode"
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={encodeToggles}
+                disabled={toggleDots.length === 0}
+                className="mt-2 h-11 w-full rounded-lg bg-accent text-sm font-semibold text-accent-fg"
+              >
+                Encoder
+              </button>
+            ) : null}
+            <p className="mt-2 text-xs leading-snug text-muted">
+              Les points à l'écran ne se touchent qu'en mode interrupteurs au
+              bouton. Le point 7, dans le même accord, donne la majuscule. Le
+              point 8, dans le même accord, donne l’accent ou le signe. AZERTY :
+              Q S D F et J K L M. Le mode Simulateur n’apparaît que si une plage
+              braille WebHID est branchée. Le même lien sert pour Plage et pour
+              un vrai afficheur. Un accord reçu est alors traduit avec la table
+              choisie. L’envoi du clavier transmet les accords de ce texte,
+              selon la même table. Retour du clavier principal envoie le champ
+              qui a le focus, sans le déplacer. F1 de Plage envoie le braille.
+              Entrée du pavé numérique fait de même quand le mapping Plage est
+              actif.
+            </p>
           </div>
-        </details>
-      </div>
+
+          <details className="group border-t border-border">
+            <summary className="flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium">
+              Table {tableChoiceLabel(table)}
+              <ChevronDown
+                className="size-4 text-muted group-open:rotate-180"
+                aria-hidden="true"
+              />
+            </summary>
+            <div className="flex flex-col gap-4 px-4 pb-4">
+              {chart.map((section) => (
+                <section key={section.label}>
+                  <h3 className="mb-2 text-xs font-medium tracking-wide text-muted uppercase">
+                    {section.label}
+                  </h3>
+                  <div className="grid grid-cols-10 gap-0.5 sm:gap-1">
+                    {section.rows.flat().map((char, index) =>
+                      char && signByChar.has(char) ? (
+                        <button
+                          key={`${section.label}-${index}`}
+                          type="button"
+                          data-chart-char={char}
+                          title={`Points ${signByChar.get(char)?.dots.join("-") ?? ""}`}
+                          aria-label={`Insérer ${char}`}
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={() => insertFromChart(char)}
+                          className="flex min-w-0 flex-col items-center gap-1 rounded-md border border-border bg-surface py-1 hover:border-accent"
+                        >
+                          <DotGrid
+                            dots={signByChar.get(char)?.dots ?? []}
+                            compact
+                          />
+                          <span className="font-serif text-sm leading-none">
+                            {char}
+                          </span>
+                        </button>
+                      ) : (
+                        <span
+                          key={`${section.label}-vide-${index}`}
+                          aria-hidden="true"
+                        />
+                      ),
+                    )}
+                  </div>
+                </section>
+              ))}
+            </div>
+          </details>
+        </div>
       </div>
     </div>
   );
