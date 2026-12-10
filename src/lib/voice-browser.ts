@@ -21,19 +21,34 @@ function isFrench(voice: NamedVoice): boolean {
   return voice.lang.toLowerCase().startsWith("fr");
 }
 
-/** Préfère une voix de femme. Ne prend pas la première voix fr-FR, souvent Eddy ou Thomas. */
-export function preferredFrenchVoice<T extends NamedVoice>(voices: readonly T[]): T | undefined {
+function preferredNamed<T extends NamedVoice>(
+  voices: readonly T[],
+  hints: readonly string[],
+): T | undefined {
   const french = voices.filter(isFrench);
-  for (const hint of FEMALE_FRENCH_NAMES) {
-    const matches = french.filter((voice) => voice.name.toLowerCase().includes(hint));
-    const france = matches.find((voice) => voice.lang.toLowerCase() === "fr-fr");
+  for (const hint of hints) {
+    const matches = french.filter((voice) =>
+      voice.name.toLowerCase().includes(hint),
+    );
+    const france = matches.find(
+      (voice) => voice.lang.toLowerCase() === "fr-fr",
+    );
     if (france) return france;
     if (matches[0]) return matches[0];
   }
   return undefined;
 }
 
-function rankedFrenchVoices(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice[] {
+/** Préfère une voix de femme. Ne prend pas la première voix fr-FR, souvent Eddy ou Thomas. */
+export function preferredFrenchVoice<T extends NamedVoice>(
+  voices: readonly T[],
+): T | undefined {
+  return preferredNamed(voices, FEMALE_FRENCH_NAMES);
+}
+
+function rankedFrenchVoices(
+  voices: SpeechSynthesisVoice[],
+): SpeechSynthesisVoice[] {
   const french = voices.filter(isFrench);
   const preferred = preferredFrenchVoice(french);
   if (!preferred) return french;
@@ -53,7 +68,12 @@ function voicesReady(synth: SpeechSynthesis): Promise<SpeechSynthesisVoice[]> {
   });
 }
 
-function speakWithVoice(synth: SpeechSynthesis, text: string, voices: SpeechSynthesisVoice[], index: number) {
+function speakWithVoice(
+  synth: SpeechSynthesis,
+  text: string,
+  voices: SpeechSynthesisVoice[],
+  index: number,
+) {
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = "fr-FR";
   const voice = voices[index];
@@ -66,7 +86,8 @@ function speakWithVoice(synth: SpeechSynthesis, text: string, voices: SpeechSynt
   }
   utterance.onerror = (event) => {
     if (event.error === "interrupted" || event.error === "canceled") return;
-    if (index + 1 < voices.length) speakWithVoice(synth, text, voices, index + 1);
+    if (index + 1 < voices.length)
+      speakWithVoice(synth, text, voices, index + 1);
   };
   synth.resume();
   synth.speak(utterance);
