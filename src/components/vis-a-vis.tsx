@@ -5,6 +5,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import { ArrowLeftRight, ChevronDown, Moon, Sun } from "lucide-react";
 import {
@@ -265,6 +266,92 @@ function Glyph({ cell }: { cell: Cell }) {
   );
 }
 
+const QWERTY_LEGEND: Record<string, string> = Object.fromEntries(
+  CHORD_KEYS.map((key) => [key.code, key.qwerty]),
+);
+
+type LayoutMap = { get(code: string): string | undefined };
+type LayoutKeyboard = {
+  getLayoutMap(): Promise<LayoutMap>;
+  addEventListener?(type: "layoutchange", listener: () => void): void;
+  removeEventListener?(type: "layoutchange", listener: () => void): void;
+};
+
+function layoutKeyboard(): LayoutKeyboard | null {
+  const keyboard = (
+    navigator as Navigator & { keyboard?: Partial<LayoutKeyboard> }
+  ).keyboard;
+  if (!keyboard || typeof keyboard.getLayoutMap !== "function") return null;
+  return keyboard as LayoutKeyboard;
+}
+
+function shownKey(raw: string | undefined, fallback: string): string {
+  if (!raw || raw === "Dead" || [...raw].length !== 1) return fallback;
+  return raw >= "a" && raw <= "z" ? raw.toUpperCase() : raw;
+}
+
+function chordKeyLine(legend: Record<string, string>): string {
+  const labels = CHORD_KEYS.map((key) => legend[key.code] ?? key.qwerty);
+  const name =
+    legend.KeyA === "Q" && legend.Semicolon === "M"
+      ? "AZERTY"
+      : legend.KeyA === "A" && legend.Semicolon === ";"
+        ? "QWERTY"
+        : "";
+  const row = `${labels.slice(0, 4).join(" ")} et ${labels.slice(4).join(" ")}`;
+  return `${name ? `${name} : ` : ""}${row} sont les points 7 3 2 1 4 5 6 8.`;
+}
+
+function DocButton({
+  label,
+  title,
+  headingId,
+  children,
+}: {
+  label: string;
+  title: string;
+  headingId: string;
+  children: ReactNode;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        title={title}
+        onClick={() => {
+          const dialog = dialogRef.current;
+          if (dialog && !dialog.open) dialog.showModal();
+        }}
+        className="h-8 rounded-full border border-border px-3 text-sm"
+      >
+        {label}
+      </button>
+      <dialog
+        ref={dialogRef}
+        className="help-dialog"
+        aria-labelledby={headingId}
+        onClick={(event) => {
+          if (event.target === dialogRef.current) dialogRef.current?.close();
+        }}
+      >
+        <div className="p-5">
+          {children}
+          <form method="dialog" className="mt-5">
+            <button
+              type="submit"
+              title="Fermer cette fenêtre."
+              className="h-11 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg"
+            >
+              Fermer
+            </button>
+          </form>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 export function VisAVis() {
   const [theme, setTheme] = useState<Theme>("dark");
   const [active, setActive] = useState<Field>(null);
@@ -294,6 +381,7 @@ export function VisAVis() {
   tableRef.current = table;
   const [insecureContext, setInsecureContext] = useState(false);
   const [speechNote, setSpeechNote] = useState("");
+  const [keyLegend, setKeyLegend] = useState(QWERTY_LEGEND);
 
   const keyboardRef = useRef<HTMLTextAreaElement>(null);
   const brailleRef = useRef<HTMLDivElement>(null);
@@ -302,6 +390,7 @@ export function VisAVis() {
   const frameRef = useRef<HTMLDivElement>(null);
   const focusedRef = useRef(false);
   const lastFieldRef = useRef<"keyboard" | "braille">("keyboard");
+  const holdFocusRef = useRef(() => {});
   const cellsRef = useRef<Cell[]>([]);
   const cursorRef = useRef(0);
   const draftRef = useRef("");
@@ -349,6 +438,34 @@ export function VisAVis() {
 
   useEffect(() => {
     setInsecureContext(window.isSecureContext === false);
+  }, []);
+
+  useEffect(() => {
+    const keyboard = layoutKeyboard();
+    if (!keyboard) return;
+    let cancel = false;
+    const read = () => {
+      keyboard
+        .getLayoutMap()
+        .then((map) => {
+          if (cancel) return;
+          const next: Record<string, string> = {};
+          for (const key of CHORD_KEYS) {
+            next[key.code] = shownKey(map.get(key.code), key.qwerty);
+          }
+          setKeyLegend(next);
+        })
+        .catch(() => {});
+    };
+    read();
+    const listen = typeof keyboard.addEventListener === "function";
+    if (listen) keyboard.addEventListener?.("layoutchange", read);
+    else window.addEventListener("focus", read);
+    return () => {
+      cancel = true;
+      if (listen) keyboard.removeEventListener?.("layoutchange", read);
+      else window.removeEventListener("focus", read);
+    };
   }, []);
 
   const voice = useKeyboardVoice({
@@ -928,6 +1045,11 @@ export function VisAVis() {
     modeTouchedRef.current = true;
     modeRef.current = next;
     setMode(next);
+    if (next === "simulator") {
+      remember("keyboard");
+      setActive("keyboard");
+      keyboardRef.current?.focus();
+    }
     cancelGesture();
     togglesRef.current.clear();
     setToggleDots([]);
@@ -1010,7 +1132,8 @@ export function VisAVis() {
 
   function markSimulatorWrite() {
     cancelGesture();
-    setActive("braille");
+    remember("keyboard");
+    setActive("keyboard");
   }
 
   gesturesRef.current = {
@@ -1360,6 +1483,24 @@ export function VisAVis() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Tab") {
+        const current = document.activeElement;
+        const frame = frameRef.current;
+        const inDialog =
+          current instanceof Element && !!current.closest("dialog");
+        const inPage =
+          !current ||
+          current === document.body ||
+          current === document.documentElement ||
+          (current instanceof Node && !!frame?.contains(current));
+        if (frame && inPage && !inDialog) {
+          event.preventDefault();
+          const inField =
+            current === keyboardRef.current ||
+            (!!current && !!brailleRef.current?.contains(current));
+          if (!inField) holdFocusRef.current();
+        }
+      }
       handlersRef.current.onKeyDown(event);
     }
     function onKeyUp(event: KeyboardEvent) {
@@ -1377,12 +1518,30 @@ export function VisAVis() {
       handlersRef.current.cancel();
     }
 
+    // Reprend le champ si le focus tombe ailleurs dans la page. Pas au retour
+    // de la fenêtre : le panneau de la plage doit garder le sien.
+    function onFocusIn(event: FocusEvent) {
+      if (!document.hasFocus()) return;
+      const frame = frameRef.current;
+      const target = event.target;
+      if (!(target instanceof Node) || !frame?.contains(target)) return;
+      if (
+        target === keyboardRef.current ||
+        brailleRef.current?.contains(target)
+      )
+        return;
+      if (target instanceof Element && target.closest("dialog, select")) return;
+      holdFocusRef.current();
+    }
+
     window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("focusin", onFocusIn);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("paste", onPaste);
     window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("focusin", onFocusIn);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("paste", onPaste);
       window.removeEventListener("blur", onWindowBlur);
@@ -1399,9 +1558,52 @@ export function VisAVis() {
     setLastField(field);
   }
 
+  function focusHeldField() {
+    const node =
+      modeRef.current === "simulator" || lastFieldRef.current !== "braille"
+        ? keyboardRef.current
+        : brailleRef.current;
+    if (!node || document.activeElement === node) return;
+    node.focus({ preventScroll: true });
+  }
+
+  holdFocusRef.current = focusHeldField;
+
+  /** Un clic hors des deux champs, d’un menu ou d’une fenêtre, ne prend pas le focus. */
+  function keepFieldOnPress(event: {
+    button: number;
+    target: EventTarget | null;
+    preventDefault(): void;
+  }) {
+    if (event.button !== 0) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (
+      target.closest(
+        "textarea, [data-testid='braille-input'], select, label, dialog",
+      )
+    )
+      return;
+    event.preventDefault();
+  }
+
+  function releaseSelect(event: { relatedTarget: EventTarget | null }) {
+    const next = event.relatedTarget;
+    if (
+      next === keyboardRef.current ||
+      (next instanceof Node && brailleRef.current?.contains(next))
+    )
+      return;
+    if (next instanceof Element && next.closest("dialog")) return;
+    focusHeldField();
+  }
+
   function toggleFocus() {
-    if (lastFieldRef.current === "braille") keyboardRef.current?.focus();
-    else brailleRef.current?.focus();
+    if (modeRef.current === "simulator" || lastFieldRef.current === "braille") {
+      keyboardRef.current?.focus();
+      return;
+    }
+    brailleRef.current?.focus();
   }
 
   function focusPane(
@@ -1416,12 +1618,21 @@ export function VisAVis() {
     )
       return;
     event.preventDefault();
-    if (field === "keyboard") keyboardRef.current?.focus();
-    else brailleRef.current?.focus();
+    if (modeRef.current === "simulator" || field === "keyboard") {
+      keyboardRef.current?.focus();
+      return;
+    }
+    brailleRef.current?.focus();
   }
 
   function placeCursor(index: number) {
     commit(cellsRef.current, index);
+    if (modeRef.current === "simulator") {
+      remember("keyboard");
+      setActive("keyboard");
+      keyboardRef.current?.focus();
+      return;
+    }
     brailleRef.current?.focus();
   }
 
@@ -1449,11 +1660,17 @@ export function VisAVis() {
             : `Relâchez : ${pending.char}`;
   const brailleBlank = trimCells(cells).length === 0;
   const keyboardBlank = draft.trim() === "";
+  const simulating = mode === "simulator";
+  const keyboardMarked = !simulating && active === "keyboard";
+  const brailleMarked = !simulating && active === "braille";
+  const chordLine = chordKeyLine(keyLegend);
 
   return (
     <div
       data-plage-manual
       data-plage-app="vis-a-vis"
+      onPointerDown={keepFieldOnPress}
+      onMouseDown={keepFieldOnPress}
       className="flex h-dvh justify-center overflow-hidden bg-bg"
     >
       <div
@@ -1464,10 +1681,11 @@ export function VisAVis() {
         <div
           role="separator"
           aria-orientation="vertical"
+          title="Glisser pour changer la largeur."
           aria-label="Bord gauche"
           aria-valuemin={FRAME_MIN}
           aria-valuenow={frameWidth}
-          tabIndex={0}
+          tabIndex={-1}
           data-testid="frame-left"
           onPointerDown={(event) => startResize("left", event)}
           onKeyDown={(event) => nudgeFrame("left", event)}
@@ -1478,10 +1696,11 @@ export function VisAVis() {
         <div
           role="separator"
           aria-orientation="vertical"
+          title="Glisser pour changer la largeur."
           aria-label="Bord droit"
           aria-valuemin={FRAME_MIN}
           aria-valuenow={frameWidth}
-          tabIndex={0}
+          tabIndex={-1}
           data-testid="frame-right"
           onPointerDown={(event) => startResize("right", event)}
           onKeyDown={(event) => nudgeFrame("right", event)}
@@ -1505,11 +1724,101 @@ export function VisAVis() {
               <p className="mt-1 text-sm leading-snug text-muted">
                 Conversation locale, sans mémoire.
               </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <DocButton
+                  label="À propos"
+                  title="Ouvrir le résumé de vis-à-vis."
+                  headingId="about-title"
+                >
+                  <h2
+                    id="about-title"
+                    className="font-serif text-3xl leading-none"
+                  >
+                    À propos
+                  </h2>
+                  <div className="mt-4 flex flex-col gap-3 text-base leading-relaxed">
+                    <p>
+                      Vis-à-vis fait se répondre un clavier et une saisie
+                      braille (en même temps), dans le navigateur. Le clavier
+                      parle à gauche, le braille à droite. Rien n’est gardé :
+                      recharger la page efface la conversation.
+                    </p>
+                    <p>
+                      La traduction suit la table choisie. Igel est celle de
+                      départ. Une plage braille, pour l’instant, uniquement
+                      simulée par l’extension Chrome Plage, affiche une fenêtre
+                      de cellules et renvoie les touches.
+                    </p>
+                  </div>
+                </DocButton>
+                <DocButton
+                  label="Utilisation"
+                  title="Ouvrir le mode d’emploi."
+                  headingId="use-title"
+                >
+                  <h2
+                    id="use-title"
+                    className="font-serif text-3xl leading-none"
+                  >
+                    Utilisation
+                  </h2>
+                  <ul className="mt-4 flex list-disc flex-col gap-2 pl-5 text-base leading-relaxed">
+                    <li>
+                      Écrivez dans le champ clavier, puis Envoyer ou Retour. Le
+                      message se pose à gauche.
+                    </li>
+                    <li>
+                      Composez l’accord dans le champ braille, puis Envoyer. Les
+                      cellules se posent à droite.
+                    </li>
+                    <li>
+                      Le focus reste dans le champ clavier ou le champ braille.
+                      Il passe de l’un à l’autre au clic, ou avec Basculer.
+                      Retour envoie le champ qui a le focus.
+                    </li>
+                    <li>
+                      {chordLine} Le point 7, dans le même accord, donne la
+                      majuscule. Le point 8 donne l’accent.
+                    </li>
+                    <li>
+                      Les points à l’écran ne répondent qu’en mode interrupteurs
+                      au bouton. On les allume, puis Encoder.
+                    </li>
+                    <li>
+                      Relâchement, appui (avec le tempo) et interrupteurs au
+                      relâchement se jouent au clavier.
+                    </li>
+                    <li>
+                      Simulateur apparaît quand l’extension Chrome Plage est
+                      présente. Le clavier reste alors le champ actif. L’accord
+                      reçu est traduit avec la table. Un accord inconnu est
+                      refusé. F1 de Plage envoie le braille.
+                    </li>
+                    <li>
+                      Sortie vocale lit les messages du côté nommé, avec une
+                      voix de femme. Rejouer reprend le dernier.
+                    </li>
+                    <li>
+                      Écouter transcrit le micro en français, dans la page. Le
+                      modèle se télécharge une fois.
+                    </li>
+                    <li>
+                      Plage connectée ou Plage absente ouvre le choix de
+                      l’afficheur.
+                    </li>
+                  </ul>
+                </DocButton>
+              </div>
             </div>
           </div>
           <button
             type="button"
             data-testid="toggle-theme"
+            title={
+              theme === "dark"
+                ? "Activer le thème clair"
+                : "Activer le thème sombre"
+            }
             aria-label={
               theme === "dark"
                 ? "Activer le thème clair"
@@ -1534,6 +1843,7 @@ export function VisAVis() {
             <button
               type="button"
               data-testid="keyboard-speech-out"
+              title="Lire à voix haute chaque message envoyé depuis le braille."
               aria-pressed={hearBraille}
               aria-label="Sortie vocale du braille"
               onClick={() => toggleSpeech("left")}
@@ -1549,6 +1859,7 @@ export function VisAVis() {
             <button
               type="button"
               data-testid="keyboard-replay"
+              title="Réécouter le dernier message braille."
               aria-label="Rejouer le dernier message braille"
               disabled={!messages.some((message) => message.side === "right")}
               onClick={() => replayLast("right")}
@@ -1561,6 +1872,7 @@ export function VisAVis() {
             <button
               type="button"
               data-testid="braille-speech-out"
+              title="Lire à voix haute chaque message envoyé depuis le clavier."
               aria-pressed={hearKeyboard}
               aria-label="Sortie vocale du clavier"
               onClick={() => toggleSpeech("right")}
@@ -1576,6 +1888,7 @@ export function VisAVis() {
             <button
               type="button"
               data-testid="braille-replay"
+              title="Réécouter le dernier message du clavier."
               aria-label="Rejouer le dernier message clavier"
               disabled={!messages.some((message) => message.side === "left")}
               onClick={() => replayLast("left")}
@@ -1677,6 +1990,14 @@ export function VisAVis() {
             <button
               type="button"
               data-testid="toggle-focus"
+              title={
+                simulating
+                  ? "En mode Simulateur, le clavier reste le champ actif."
+                  : lastField === "braille"
+                    ? "Donner le focus au clavier, sans envoyer."
+                    : "Donner le focus au braille, sans envoyer."
+              }
+              disabled={simulating}
               onClick={toggleFocus}
               className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-accent-fg"
             >
@@ -1691,7 +2012,7 @@ export function VisAVis() {
                 onPointerDown={(event) => focusPane("keyboard", event)}
                 className={
                   "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
-                  (active === "keyboard" ? "border-accent" : "border-border")
+                  (keyboardMarked ? "border-accent" : "border-border")
                 }
               >
                 <div className="flex items-center justify-between gap-2">
@@ -1701,7 +2022,7 @@ export function VisAVis() {
                       type="button"
                       data-testid="plage-link"
                       disabled={plageLink === "attente"}
-                      title="Choisir une plage braille"
+                      title="Choisir une plage braille, simulateur ou afficheur réel."
                       aria-label="Choisir une plage braille"
                       onClick={() => {
                         void requestPlage();
@@ -1715,7 +2036,11 @@ export function VisAVis() {
                           : "Plage…"}
                     </button>
                   </h2>
-                  {active === "keyboard" ? (
+                  {simulating ? (
+                    <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-fg">
+                      Clavier
+                    </span>
+                  ) : keyboardMarked ? (
                     <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg">
                       Actif
                     </span>
@@ -1723,56 +2048,28 @@ export function VisAVis() {
                     <span className="text-xs text-muted">à gauche</span>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="keyboard-listen"
-                    aria-pressed={
-                      voice.phase !== "idle" && voice.mode === "once"
-                    }
-                    disabled={voice.phase !== "idle" && voice.mode !== "once"}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() =>
-                      voice.phase === "idle" ? voice.listen() : voice.stop()
-                    }
-                    className={
-                      "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
-                      (voice.phase !== "idle" && voice.mode === "once"
-                        ? "bg-accent text-accent-fg"
-                        : "border border-border")
-                    }
-                  >
-                    {voice.phase !== "idle" && voice.mode === "once"
-                      ? "Arrêter"
-                      : "Écouter"}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="keyboard-listen-continuous"
-                    aria-pressed={
-                      voice.phase !== "idle" && voice.mode === "continuous"
-                    }
-                    disabled={
-                      voice.phase !== "idle" && voice.mode !== "continuous"
-                    }
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() =>
-                      voice.phase === "idle"
-                        ? voice.listenContinuous()
-                        : voice.stop()
-                    }
-                    className={
-                      "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
-                      (voice.phase !== "idle" && voice.mode === "continuous"
-                        ? "bg-accent text-accent-fg"
-                        : "border border-border")
-                    }
-                  >
-                    {voice.phase !== "idle" && voice.mode === "continuous"
-                      ? "Arrêter"
-                      : "Écoute continue"}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="keyboard-listen"
+                  title={
+                    voice.phase !== "idle"
+                      ? "Arrêter la transcription en cours."
+                      : "Écouter le micro et transcrire une prise en français."
+                  }
+                  aria-pressed={voice.phase !== "idle"}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() =>
+                    voice.phase === "idle" ? voice.listen() : voice.stop()
+                  }
+                  className={
+                    "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
+                    (voice.phase !== "idle"
+                      ? "bg-accent text-accent-fg"
+                      : "border border-border")
+                  }
+                >
+                  {voice.phase !== "idle" ? "Arrêter" : "Écouter"}
+                </button>
                 {insecureContext ? (
                   <p className="text-xs leading-snug text-muted">
                     Le micro est bloqué sur cette adresse. Ouvrez
@@ -1782,8 +2079,7 @@ export function VisAVis() {
                 <p className="text-xs leading-snug text-muted">
                   Reconnaissance en français, dans l’application. Le modèle se
                   télécharge au premier usage, puis l’audio reste ici. Écouter
-                  transcrit à l’arrêt. Écoute continue affiche le texte dès
-                  qu’une phrase est reconnue.
+                  transcrit à l’arrêt.
                 </p>
                 {voice.status ? (
                   <p
@@ -1799,6 +2095,7 @@ export function VisAVis() {
                   data-testid="keyboard-input"
                   value={draft}
                   rows={2}
+                  title="Message au clavier. Retour l’envoie, sans changer le focus."
                   aria-label="Saisie clavier"
                   placeholder="Écrire au clavier…"
                   spellCheck={false}
@@ -1809,11 +2106,21 @@ export function VisAVis() {
                     remember("keyboard");
                     setActive("keyboard");
                   }}
-                  onBlur={() =>
+                  onBlur={(event) => {
+                    const next = event.relatedTarget;
+                    if (
+                      next instanceof Element &&
+                      next.closest("select, dialog")
+                    )
+                      return;
+                    if (modeRef.current === "simulator") {
+                      setActive("keyboard");
+                      return;
+                    }
                     setActive((current) =>
                       current === "keyboard" ? null : current,
-                    )
-                  }
+                    );
+                  }}
                   onKeyDown={(event) => {
                     if (
                       event.code !== "Enter" ||
@@ -1829,6 +2136,7 @@ export function VisAVis() {
                 <button
                   type="button"
                   data-testid="keyboard-send"
+                  title="Envoyer le texte à gauche, et le traduire vers la plage."
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={sendKeyboard}
                   disabled={keyboardBlank}
@@ -1842,14 +2150,18 @@ export function VisAVis() {
                 onPointerDown={(event) => focusPane("braille", event)}
                 className={
                   "flex min-w-0 flex-col gap-2 rounded-xl border-2 bg-surface p-2 " +
-                  (active === "braille" ? "border-accent" : "border-border")
+                  (brailleMarked ? "border-accent" : "border-border")
                 }
               >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
                     Braille
                   </h2>
-                  {active === "braille" ? (
+                  {simulating ? (
+                    <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-fg">
+                      Pavé numérique
+                    </span>
+                  ) : brailleMarked ? (
                     <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-semibold text-accent-fg">
                       Actif
                     </span>
@@ -1878,16 +2190,22 @@ export function VisAVis() {
                     data-testid="braille-input"
                     role="textbox"
                     aria-multiline="false"
+                    title="Composer les accords ici. Le curseur se place au clic."
                     aria-label="Saisie braille par accords"
-                    tabIndex={0}
+                    tabIndex={simulating ? -1 : 0}
                     onFocus={() => {
+                      if (modeRef.current === "simulator") {
+                        keyboardRef.current?.focus();
+                        return;
+                      }
                       focusedRef.current = true;
                       remember("braille");
                       setActive("braille");
                     }}
                     onBlur={(event) => {
                       const next = event.relatedTarget as HTMLElement | null;
-                      if (next?.closest("[data-chord-control]")) return;
+                      if (next?.closest("[data-chord-control], select, dialog"))
+                        return;
                       focusedRef.current = false;
                       cancelGesture();
                       setActive((current) =>
@@ -1958,6 +2276,7 @@ export function VisAVis() {
                 <button
                   type="button"
                   data-testid="braille-send"
+                  title="Envoyer les cellules à droite."
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={sendBraille}
                   disabled={brailleBlank}
@@ -1983,8 +2302,13 @@ export function VisAVis() {
                   </span>
                   <select
                     data-testid="braille-table"
+                    title="Table qui traduit les accords et le texte envoyé."
                     value={table.id}
-                    onChange={(event) => setTableId(event.target.value)}
+                    onChange={(event) => {
+                      setTableId(event.target.value);
+                      focusHeldField();
+                    }}
+                    onBlur={releaseSelect}
                     className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
                   >
                     {BRAILLE_TABLES.map((entry) => (
@@ -2001,10 +2325,13 @@ export function VisAVis() {
                 </span>
                 <select
                   data-testid="braille-mode"
+                  title="Façon de former un accord, ou saisie par la plage."
                   value={mode}
-                  onChange={(event) =>
-                    changeMode(event.target.value as EncodeMode)
-                  }
+                  onChange={(event) => {
+                    changeMode(event.target.value as EncodeMode);
+                    focusHeldField();
+                  }}
+                  onBlur={releaseSelect}
                   className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
                 >
                   {ENCODE_MODES.filter(
@@ -2023,10 +2350,13 @@ export function VisAVis() {
                   </span>
                   <select
                     data-testid="braille-tempo"
+                    title="Délai qui groupe les points d’un même accord."
                     value={tempo}
-                    onChange={(event) =>
-                      changeTempo(Number(event.target.value))
-                    }
+                    onChange={(event) => {
+                      changeTempo(Number(event.target.value));
+                      focusHeldField();
+                    }}
+                    onBlur={releaseSelect}
                     className="h-11 w-full rounded-lg border border-border bg-bg px-3 text-base text-fg"
                   >
                     {PRESS_TEMPOS.map((entry) => (
@@ -2052,6 +2382,7 @@ export function VisAVis() {
                     data-chord-control
                     data-testid={`dot-${key.dot}`}
                     data-down={latched ? "1" : "0"}
+                    title={`Point ${key.dot}, touche ${keyLegend[key.code] ?? key.qwerty}. Seulement en interrupteurs au bouton.`}
                     aria-pressed={latched}
                     aria-label={`Point ${key.dot}`}
                     disabled={mode !== "toggle-button"}
@@ -2074,7 +2405,7 @@ export function VisAVis() {
                     className="chord-key flex h-11 touch-none flex-col items-center justify-center rounded-lg border border-border bg-bg select-none"
                   >
                     <span className="text-sm leading-none font-medium">
-                      {key.qwerty}
+                      {keyLegend[key.code] ?? key.qwerty}
                     </span>
                     <span className="mt-1 text-xs">{key.dot}</span>
                   </button>
@@ -2086,6 +2417,7 @@ export function VisAVis() {
                 type="button"
                 data-chord-control
                 data-testid="braille-encode"
+                title="Insérer dans le champ l’accord dont les points sont allumés."
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={encodeToggles}
                 disabled={toggleDots.length === 0}
@@ -2097,20 +2429,22 @@ export function VisAVis() {
             <p className="mt-2 text-xs leading-snug text-muted">
               Les points à l'écran ne se touchent qu'en mode interrupteurs au
               bouton. Le point 7, dans le même accord, donne la majuscule. Le
-              point 8, dans le même accord, donne l’accent ou le signe. AZERTY :
-              Q S D F et J K L M. Le mode Simulateur n’apparaît que si une plage
-              braille WebHID est branchée. Le même lien sert pour Plage et pour
-              un vrai afficheur. Un accord reçu est alors traduit avec la table
-              choisie. L’envoi du clavier transmet les accords de ce texte,
-              selon la même table. Retour du clavier principal envoie le champ
-              qui a le focus, sans le déplacer. F1 de Plage envoie le braille.
-              Entrée du pavé numérique fait de même quand le mapping Plage est
-              actif.
+              point 8, dans le même accord, donne l’accent ou le signe.{" "}
+              {chordLine} Le mode Simulateur n’apparaît que si une plage braille
+              WebHID est branchée. Le même lien sert pour Plage et pour un vrai
+              afficheur. Un accord reçu est alors traduit avec la table choisie.
+              L’envoi du clavier transmet les accords de ce texte, selon la même
+              table. Retour du clavier principal envoie le champ qui a le focus,
+              sans le déplacer. F1 de Plage envoie le braille. Entrée du pavé
+              numérique fait de même quand le mapping Plage est actif.
             </p>
           </div>
 
           <details className="group border-t border-border">
-            <summary className="flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium">
+            <summary
+              title="Ouvrir la table et insérer un signe d’un clic."
+              className="flex items-center justify-between gap-3 px-4 py-3 text-sm font-medium"
+            >
               Table {tableChoiceLabel(table)}
               <ChevronDown
                 className="size-4 text-muted group-open:rotate-180"
@@ -2130,7 +2464,7 @@ export function VisAVis() {
                           key={`${section.label}-${index}`}
                           type="button"
                           data-chart-char={char}
-                          title={`Points ${signByChar.get(char)?.dots.join("-") ?? ""}`}
+                          title={`Insérer ${char}, points ${signByChar.get(char)?.dots.join("-") ?? ""}.`}
                           aria-label={`Insérer ${char}`}
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={() => insertFromChart(char)}

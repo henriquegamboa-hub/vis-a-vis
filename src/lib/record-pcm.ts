@@ -30,10 +30,16 @@ registerProcessor("pcm-capture", PcmCapture);
  */
 export function beginMic(): Promise<MediaStream> {
   if (typeof window === "undefined" || window.isSecureContext === false) {
-    return Promise.reject(new Error("Le micro est bloqué sur cette adresse. Ouvrez http://localhost:8080/."));
+    return Promise.reject(
+      new Error(
+        "Le micro est bloqué sur cette adresse. Ouvrez http://localhost:8080/.",
+      ),
+    );
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    return Promise.reject(new Error("Ce navigateur ne donne pas accès au micro."));
+    return Promise.reject(
+      new Error("Ce navigateur ne donne pas accès au micro."),
+    );
   }
   return navigator.mediaDevices.getUserMedia({ audio: true });
 }
@@ -64,7 +70,8 @@ export async function recordPcm(
     if (signal.aborted) return captured(chunks, context, false);
     const source = context.createMediaStreamSource(stream);
     release = await withAbort(signal, attachCapture(context, source, chunks));
-    if (signal.aborted || context.state === "closed") return captured(chunks, context, false);
+    if (signal.aborted || context.state === "closed")
+      return captured(chunks, context, false);
     if (context.state === "suspended") {
       try {
         await withAbort(signal, resumeSoon(context));
@@ -72,7 +79,8 @@ export async function recordPcm(
         if (!signal.aborted) throw error;
       }
     }
-    if (signal.aborted || context.state !== "running") return captured(chunks, context, false);
+    if (signal.aborted || context.state !== "running")
+      return captured(chunks, context, false);
     const limited = await waitForStop(signal, maxMs);
     return captured(chunks, context, limited);
   } finally {
@@ -80,11 +88,16 @@ export async function recordPcm(
   }
 }
 
-function captured(chunks: Float32Array[], context: AudioContext, limited: boolean): CapturedAudio {
+function captured(
+  chunks: Float32Array[],
+  context: AudioContext,
+  limited: boolean,
+): CapturedAudio {
   const sampleRate = context.sampleRate;
   return {
     samples: mergeChunks(chunks),
-    sampleRate: Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 48_000,
+    sampleRate:
+      Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 48_000,
     limited,
   };
 }
@@ -97,7 +110,9 @@ async function attachCapture(
   const mute = context.createGain();
   mute.gain.value = 0.00001;
   try {
-    const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "text/javascript" }));
+    const url = URL.createObjectURL(
+      new Blob([WORKLET_SOURCE], { type: "text/javascript" }),
+    );
     try {
       await context.audioWorklet.addModule(url);
     } finally {
@@ -138,7 +153,9 @@ async function attachCapture(
 function resumeSoon(context: AudioContext): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
-      reject(new Error("Le micro n’a pas démarré. Cliquez de nouveau sur Écouter."));
+      reject(
+        new Error("Le micro n’a pas démarré. Cliquez de nouveau sur Écouter."),
+      );
     }, 4_000);
     context.resume().then(
       () => {
@@ -147,7 +164,11 @@ function resumeSoon(context: AudioContext): Promise<void> {
       },
       (error: unknown) => {
         window.clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error("Le micro n’a pas démarré."));
+        reject(
+          error instanceof Error
+            ? error
+            : new Error("Le micro n’a pas démarré."),
+        );
       },
     );
   });
@@ -210,7 +231,10 @@ function mergeChunks(chunks: Float32Array[]): Float32Array {
 }
 
 /** Le pipeline Whisper attend un mono à 16 kHz. */
-export function resampleTo16k(input: Float32Array, fromRate: number): Float32Array {
+export function resampleTo16k(
+  input: Float32Array,
+  fromRate: number,
+): Float32Array {
   const toRate = 16_000;
   if (input.length === 0 || fromRate === toRate) return input;
   const ratio = fromRate / toRate;
@@ -228,11 +252,6 @@ export function resampleTo16k(input: Float32Array, fromRate: number): Float32Arr
 }
 
 const AUDIBLE_RMS = 0.004;
-/** Silence après la parole avant d’envoyer la phrase au modèle. */
-const PHRASE_SILENCE_MS = 700;
-const PHRASE_MIN_SPEECH_MS = 350;
-/** Une phrase trop longue part quand même, pour ne pas attendre la pause. */
-const PHRASE_MAX_SPEECH_MS = 10_000;
 
 /** Niveau RMS. Les tranches courtes restent mesurables, contrairement à isAudible. */
 export function signalLevel(samples: Float32Array): number {
@@ -252,88 +271,4 @@ export function signalLevel(samples: Float32Array): number {
 export function isAudible(samples: Float32Array, sampleRate: number): boolean {
   if (samples.length < sampleRate * 0.25) return false;
   return signalLevel(samples) >= AUDIBLE_RMS;
-}
-
-/**
- * Découpe le micro en phrases : une pause, ou dix secondes de parole.
- * Le morceau renvoyé inclut un court silence avant et après.
- */
-export function createPhraseSegmenter(sampleRate: number) {
-  const rate = sampleRate > 0 ? sampleRate : 48_000;
-  let pending: Float32Array[] = [];
-  let speechMs = 0;
-  let silenceMs = 0;
-  let speech = false;
-
-  function reset() {
-    pending = [];
-    speechMs = 0;
-    silenceMs = 0;
-    speech = false;
-  }
-
-  function take(): Float32Array | null {
-    if (!speech) {
-      reset();
-      return null;
-    }
-    const segment = mergeChunks(pending);
-    reset();
-    return segment.length > 0 ? segment : null;
-  }
-
-  return {
-    push(slice: Float32Array): Float32Array | null {
-      if (slice.length === 0) return null;
-      const ms = (slice.length / rate) * 1000;
-      const loud = signalLevel(slice) >= AUDIBLE_RMS;
-      if (!speech) {
-        if (!loud) {
-          pending = [slice];
-          return null;
-        }
-        speech = true;
-        pending.push(slice);
-        speechMs += ms;
-        if (speechMs >= PHRASE_MAX_SPEECH_MS) return take();
-        return null;
-      }
-      pending.push(slice);
-      if (loud) {
-        speechMs += ms;
-        silenceMs = 0;
-      } else {
-        silenceMs += ms;
-      }
-      const paused = silenceMs >= PHRASE_SILENCE_MS && speechMs >= PHRASE_MIN_SPEECH_MS;
-      if (paused || speechMs >= PHRASE_MAX_SPEECH_MS) return take();
-      return null;
-    },
-    flush(): Float32Array | null {
-      return take();
-    },
-  };
-}
-
-/** Capture continue. take() rend le son accumulé depuis l’appel précédent. */
-export async function startPcmCapture(
-  context: AudioContext,
-  stream: MediaStream,
-): Promise<{ take(): Float32Array; close(): void }> {
-  const chunks: Float32Array[] = [];
-  const source = context.createMediaStreamSource(stream);
-  const release = await attachCapture(context, source, chunks);
-  let closed = false;
-  return {
-    take() {
-      const samples = mergeChunks(chunks);
-      chunks.length = 0;
-      return samples;
-    },
-    close() {
-      if (closed) return;
-      closed = true;
-      release();
-    },
-  };
 }

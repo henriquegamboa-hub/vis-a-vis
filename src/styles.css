@@ -77,6 +77,22 @@
   }
 }
 
+.help-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  overflow: auto;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 0.875rem;
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+
+.help-dialog::backdrop {
+  background: color-mix(in srgb, #000 55%, transparent);
+}
+
 .vv-edge {
   background: #fff;
 }
