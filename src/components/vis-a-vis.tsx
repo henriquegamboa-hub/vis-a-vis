@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowLeftRight, ChevronDown, Moon, Sun } from "lucide-react";
+import { FileActions } from "@/components/file-actions";
 import {
   BRAILLE_TABLES,
   CHORD_KEYS,
@@ -16,6 +17,12 @@ import {
   type BrailleCatalog,
   type Sign,
 } from "@/lib/braille";
+import { conversationPdf } from "@/lib/export-pdf";
+import {
+  downloadBlob,
+  type ConversationTurn,
+  type FileCell,
+} from "@/lib/files";
 import {
   BRAILLE_PAGE,
   createHidHost,
@@ -175,6 +182,23 @@ function trimCells(cells: Cell[]): Cell[] {
   return cells.slice(start, end);
 }
 
+/** Même découpage que l’envoi clavier : espace, tabulation et saut de ligne sont une cellule vide. */
+function fileCellsFromText(
+  text: string,
+  dotsForChar: (char: string) => number[] | null,
+): FileCell[] {
+  const added: FileCell[] = [];
+  for (const ch of text) {
+    if (ch === "\r") continue;
+    if (ch === "\n" || ch === "\t" || ch === " ") {
+      added.push({ ch: " ", dots: null });
+      continue;
+    }
+    added.push({ ch, dots: dotsForChar(ch) });
+  }
+  return added;
+}
+
 function formatTime(date: Date): string {
   return date.toLocaleTimeString("fr-FR", {
     hour: "2-digit",
@@ -323,7 +347,7 @@ function DocButton({
           const dialog = dialogRef.current;
           if (dialog && !dialog.open) dialog.showModal();
         }}
-        className="h-8 rounded-full border border-border px-3 text-sm"
+        className="btn h-8 rounded-full px-3 text-sm"
       >
         {label}
       </button>
@@ -341,7 +365,7 @@ function DocButton({
             <button
               type="submit"
               title="Fermer cette fenêtre."
-              className="h-11 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-fg"
+              className="btn h-11 rounded-lg px-4 text-sm font-semibold"
             >
               Fermer
             </button>
@@ -1664,6 +1688,27 @@ export function VisAVis() {
   const keyboardMarked = !simulating && active === "keyboard";
   const brailleMarked = !simulating && active === "braille";
   const chordLine = chordKeyLine(keyLegend);
+  const exportTurns: ConversationTurn[] = [];
+  for (const message of messages) {
+    exportTurns.push({
+      side: message.side,
+      caption: message.side === "left" ? "Clavier" : "Braille",
+      time: formatTime(message.at),
+      text: message.text,
+      cells:
+        message.side === "right"
+          ? (message.cells ??
+            fileCellsFromText(message.text, (ch) => table.dotsForChar(ch)))
+          : null,
+    });
+  }
+  const canArchive = messages.length > 0;
+
+  function exportConversation() {
+    void conversationPdf(exportTurns, theme).then((blob) => {
+      downloadBlob("vis-a-vis.pdf", blob);
+    });
+  }
 
   return (
     <div
@@ -1740,8 +1785,9 @@ export function VisAVis() {
                     <p>
                       Vis-à-vis fait se répondre un clavier et une saisie
                       braille (en même temps), dans le navigateur. Le clavier
-                      parle à gauche, le braille à droite. Rien n’est gardé :
-                      recharger la page efface la conversation.
+                      parle à gauche, le braille à droite. La page ne garde rien
+                      : recharger l’efface. Exporter en fait une copie, sur cet
+                      appareil.
                     </p>
                     <p>
                       La traduction suit la table choisie. Igel est celle de
@@ -1806,6 +1852,16 @@ export function VisAVis() {
                       Plage connectée ou Plage absente ouvre le choix de
                       l’afficheur.
                     </li>
+                    <li>
+                      Exporter porte sur le contenu du panneau de conversation.
+                      Il reste grisé tant que ce panneau est vide, même si un
+                      champ d’écriture contient du texte. Exporter crée
+                      vis-a-vis.pdf comme le panneau de conversation : le même
+                      ordre, le clavier à gauche, le braille à droite, avec les
+                      couleurs, la police et le thème de la page. Après le
+                      clic, le bouton affiche PDF pendant deux secondes. Il
+                      devient gris, et le texte reste blanc.
+                    </li>
                   </ul>
                 </DocButton>
               </div>
@@ -1825,7 +1881,7 @@ export function VisAVis() {
                 : "Activer le thème sombre"
             }
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-fg"
+            className="btn inline-flex size-11 shrink-0 items-center justify-center rounded-full"
           >
             {theme === "dark" ? (
               <Sun className="size-5" aria-hidden="true" />
@@ -1847,12 +1903,7 @@ export function VisAVis() {
               aria-pressed={hearBraille}
               aria-label="Sortie vocale du braille"
               onClick={() => toggleSpeech("left")}
-              className={
-                "h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium " +
-                (hearBraille
-                  ? "bg-accent text-accent-fg"
-                  : "border border-border")
-              }
+              className="btn h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium"
             >
               Sortie vocale
             </button>
@@ -1863,7 +1914,7 @@ export function VisAVis() {
               aria-label="Rejouer le dernier message braille"
               disabled={!messages.some((message) => message.side === "right")}
               onClick={() => replayLast("right")}
-              className="h-11 min-w-0 flex-1 rounded-lg border border-border px-2 text-sm font-medium"
+              className="btn h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium"
             >
               Rejouer
             </button>
@@ -1876,12 +1927,7 @@ export function VisAVis() {
               aria-pressed={hearKeyboard}
               aria-label="Sortie vocale du clavier"
               onClick={() => toggleSpeech("right")}
-              className={
-                "h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium " +
-                (hearKeyboard
-                  ? "bg-accent text-accent-fg"
-                  : "border border-border")
-              }
+              className="btn h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium"
             >
               Sortie vocale
             </button>
@@ -1892,7 +1938,7 @@ export function VisAVis() {
               aria-label="Rejouer le dernier message clavier"
               disabled={!messages.some((message) => message.side === "left")}
               onClick={() => replayLast("left")}
-              className="h-11 min-w-0 flex-1 rounded-lg border border-border px-2 text-sm font-medium"
+              className="btn h-11 min-w-0 flex-1 rounded-lg px-2 text-sm font-medium"
             >
               Rejouer
             </button>
@@ -1908,81 +1954,94 @@ export function VisAVis() {
         </div>
 
         <div
-          ref={logRef}
-          data-testid="log"
-          className="flex min-h-40 flex-1 flex-col overflow-y-auto"
+          data-testid="log-panel"
+          className="flex min-h-72 flex-1 flex-col overflow-hidden"
         >
-          <div className="mt-auto flex flex-col gap-4 px-4 py-6">
-            {messages.length === 0 ? (
-              <div className="mx-auto max-w-md py-8 text-center">
-                <p className="font-serif text-xl">Rien pour l’instant</p>
-                <p className="mt-2 text-sm leading-relaxed text-muted">
-                  Le clavier pose ses messages à gauche. Le braille, à droite.
-                  Rien n’est enregistré : un rechargement efface la
-                  conversation.
-                </p>
-              </div>
-            ) : (
-              messages.map((message) => (
-                <article
-                  key={message.id}
-                  data-testid="message"
-                  data-side={message.side}
-                  data-text={message.text}
-                  className={
-                    "vv-msg flex w-full " +
-                    (message.side === "left" ? "justify-start" : "justify-end")
-                  }
-                >
-                  <div className="w-fit max-w-full">
-                    <div
-                      className={
-                        "mb-1 flex items-baseline gap-2 " +
-                        (message.side === "right"
-                          ? "justify-end"
-                          : "justify-start")
-                      }
-                    >
-                      <span className="text-xs font-medium tracking-wide text-muted uppercase">
-                        {message.side === "left" ? "Clavier" : "Braille"}
-                      </span>
-                      <time
-                        className="text-xs text-muted"
-                        dateTime={message.at.toISOString()}
+          <div
+            ref={logRef}
+            data-testid="log"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+          >
+            <div className="mt-auto flex flex-col gap-4 px-4 py-6">
+              {messages.length === 0 ? (
+                <div className="mx-auto max-w-md py-8 text-center">
+                  <p className="font-serif text-xl">Rien pour l’instant</p>
+                  <p className="mt-2 text-sm leading-relaxed text-muted">
+                    Le clavier pose ses messages à gauche. Le braille, à droite.
+                    La page n’enregistre rien : un rechargement efface la
+                    conversation. Exporter en fait une copie.
+                  </p>
+                </div>
+              ) : (
+                messages.map((message) => (
+                  <article
+                    key={message.id}
+                    data-testid="message"
+                    data-side={message.side}
+                    data-text={message.text}
+                    className={
+                      "vv-msg flex w-full " +
+                      (message.side === "left"
+                        ? "justify-start"
+                        : "justify-end")
+                    }
+                  >
+                    <div className="w-fit max-w-full">
+                      <div
+                        className={
+                          "mb-1 flex items-baseline gap-2 " +
+                          (message.side === "right"
+                            ? "justify-end"
+                            : "justify-start")
+                        }
                       >
-                        {formatTime(message.at)}
-                      </time>
+                        <span className="text-xs font-medium tracking-wide text-muted uppercase">
+                          {message.side === "left" ? "Clavier" : "Braille"}
+                        </span>
+                        <time
+                          className="text-xs text-muted"
+                          dateTime={message.at.toISOString()}
+                        >
+                          {formatTime(message.at)}
+                        </time>
+                      </div>
+                      <div
+                        className={
+                          "rounded-2xl border px-3 py-2 " +
+                          (message.side === "right"
+                            ? "border-accent bg-bubble-right"
+                            : "border-border bg-surface")
+                        }
+                      >
+                        {message.side === "right" && message.cells ? (
+                          <>
+                            <span className="sr-only">{message.text}</span>
+                            <div className="flex flex-wrap items-end gap-x-1 gap-y-2">
+                              {message.cells.map((cell, index) => (
+                                <Glyph key={index} cell={cell} />
+                              ))}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <p className="font-serif text-base leading-relaxed wrap-break-word whitespace-pre-wrap">
+                              {message.text}
+                            </p>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div
-                      className={
-                        "rounded-2xl border px-3 py-2 " +
-                        (message.side === "right"
-                          ? "border-accent bg-bubble-right"
-                          : "border-border bg-surface")
-                      }
-                    >
-                      {message.side === "right" && message.cells ? (
-                        <>
-                          <span className="sr-only">{message.text}</span>
-                          <div className="flex flex-wrap items-end gap-x-1 gap-y-2">
-                            {message.cells.map((cell, index) => (
-                              <Glyph key={index} cell={cell} />
-                            ))}
-                          </div>
-                        </>
-                      ) : (
-                        <>
-                          <p className="font-serif text-base leading-relaxed wrap-break-word whitespace-pre-wrap">
-                            {message.text}
-                          </p>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              ))
-            )}
+                  </article>
+                ))
+              )}
+            </div>
           </div>
+
+          <FileActions
+            disabled={!canArchive}
+            exportTitle="Exporte le contenu du panneau de conversation dans vis-a-vis.pdf."
+            onExport={exportConversation}
+          />
         </div>
 
         <div className="max-h-[68dvh] shrink-0 overflow-y-auto border-t border-border">
@@ -1999,7 +2058,7 @@ export function VisAVis() {
               }
               disabled={simulating}
               onClick={toggleFocus}
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-accent-fg"
+              className="btn inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold"
             >
               <ArrowLeftRight className="size-5" aria-hidden="true" />
               {lastField === "braille"
@@ -2018,23 +2077,6 @@ export function VisAVis() {
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
                     Clavier
-                    <button
-                      type="button"
-                      data-testid="plage-link"
-                      disabled={plageLink === "attente"}
-                      title="Choisir une plage braille, simulateur ou afficheur réel."
-                      aria-label="Choisir une plage braille"
-                      onClick={() => {
-                        void requestPlage();
-                      }}
-                      className="ml-2 border-0 bg-transparent p-0 font-normal normal-case tracking-normal text-inherit disabled:opacity-60"
-                    >
-                      {plageLink === "ok"
-                        ? "Plage connectée"
-                        : plageLink === "absente"
-                          ? "Plage absente"
-                          : "Plage…"}
-                    </button>
                   </h2>
                   {simulating ? (
                     <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-fg">
@@ -2061,12 +2103,7 @@ export function VisAVis() {
                   onClick={() =>
                     voice.phase === "idle" ? voice.listen() : voice.stop()
                   }
-                  className={
-                    "min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight " +
-                    (voice.phase !== "idle"
-                      ? "bg-accent text-accent-fg"
-                      : "border border-border")
-                  }
+                  className="btn min-h-11 rounded-lg px-2 py-2 text-sm font-medium leading-tight"
                 >
                   {voice.phase !== "idle" ? "Arrêter" : "Écouter"}
                 </button>
@@ -2140,7 +2177,7 @@ export function VisAVis() {
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={sendKeyboard}
                   disabled={keyboardBlank}
-                  className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
+                  className="btn mt-auto h-11 rounded-lg text-sm font-medium"
                 >
                   Envoyer
                 </button>
@@ -2156,6 +2193,23 @@ export function VisAVis() {
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-xs font-medium tracking-wide text-muted uppercase">
                     Braille
+                    <button
+                      type="button"
+                      data-testid="plage-link"
+                      disabled={plageLink === "attente"}
+                      title="Choisir une plage braille, simulateur ou afficheur réel."
+                      aria-label="Choisir une plage braille"
+                      onClick={() => {
+                        void requestPlage();
+                      }}
+                      className="btn ml-2 rounded-md px-2 py-0.5 text-xs font-medium normal-case tracking-normal"
+                    >
+                      {plageLink === "ok"
+                        ? "Plage connectée"
+                        : plageLink === "absente"
+                          ? "Plage absente"
+                          : "Plage…"}
+                    </button>
                   </h2>
                   {simulating ? (
                     <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-accent-fg">
@@ -2280,7 +2334,7 @@ export function VisAVis() {
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={sendBraille}
                   disabled={brailleBlank}
-                  className="mt-auto h-11 rounded-lg border border-border text-sm font-medium"
+                  className="btn mt-auto h-11 rounded-lg text-sm font-medium"
                 >
                   Envoyer
                 </button>
@@ -2402,7 +2456,7 @@ export function VisAVis() {
                     onPointerCancel={(event) =>
                       releaseSource(`ptr-${event.pointerId}`)
                     }
-                    className="chord-key flex h-11 touch-none flex-col items-center justify-center rounded-lg border border-border bg-bg select-none"
+                    className="btn chord-key flex h-11 touch-none flex-col items-center justify-center rounded-lg select-none"
                   >
                     <span className="text-sm leading-none font-medium">
                       {keyLegend[key.code] ?? key.qwerty}
@@ -2421,7 +2475,7 @@ export function VisAVis() {
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={encodeToggles}
                 disabled={toggleDots.length === 0}
-                className="mt-2 h-11 w-full rounded-lg bg-accent text-sm font-semibold text-accent-fg"
+                className="btn mt-2 h-11 w-full rounded-lg text-sm font-semibold"
               >
                 Encoder
               </button>
@@ -2468,7 +2522,7 @@ export function VisAVis() {
                           aria-label={`Insérer ${char}`}
                           onPointerDown={(event) => event.preventDefault()}
                           onClick={() => insertFromChart(char)}
-                          className="flex min-w-0 flex-col items-center gap-1 rounded-md border border-border bg-surface py-1 hover:border-accent"
+                          className="btn flex min-w-0 flex-col items-center gap-1 rounded-md py-1"
                         >
                           <DotGrid
                             dots={signByChar.get(char)?.dots ?? []}
