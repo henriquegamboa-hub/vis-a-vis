@@ -20,6 +20,7 @@
   --color-border: #2e322c;
   --color-accent: #e2a45a;
   --color-accent-fg: #1a1208;
+  --color-well: #4a3828;
   --color-bubble-right: #2a2318;
   --color-dot: #4a4e46;
 }
@@ -75,6 +76,29 @@
   button:disabled {
     opacity: 0.4;
   }
+}
+
+/* Contour d'accent, intérieur orangé sombre, texte blanc. Hors couche : gagne sur les utilitaires. */
+button.btn {
+  border: 1px solid var(--color-accent);
+  background: var(--color-well);
+  color: #fff;
+}
+
+button.btn[aria-pressed="false"] {
+  border-color: var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+/* Confirmation Exporter : fond gris, texte blanc, sans le grisage habituel. */
+button[data-flash="1"]:disabled,
+button.btn[data-flash="1"]:disabled {
+  cursor: default;
+  opacity: 1;
+  border-color: #6f6a64;
+  background: #6f6a64;
+  color: #fff;
 }
 
 .help-dialog {
@@ -188,7 +212,8 @@
 button.chord-key[data-down="1"],
 button.chord-key[data-down="1"]:disabled {
   border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-accent-fg);
+  background: var(--color-well);
+  color: #fff;
+  cursor: default;
   opacity: 1;
 }
