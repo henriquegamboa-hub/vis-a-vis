@@ -1,5 +1,5 @@
 /** Une entrée lue dans une table de caractères BRLTTY (.ttb / .tti). */
-export type TextTableEntry = {
+type TextTableEntry = {
   char: string;
   dots: number[];
   /** Produit par un accord. Le premier `char` ou `input` de la cellule gagne. */
@@ -8,7 +8,7 @@ export type TextTableEntry = {
   show: boolean;
 };
 
-export type TextTable = {
+type TextTable = {
   name: string;
   entries: TextTableEntry[];
 };

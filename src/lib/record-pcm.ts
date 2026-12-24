@@ -1,7 +1,7 @@
 /** Durée max d’un passage : Whisper traite au plus 30 secondes d’un coup. */
-export const RECORD_LIMIT_MS = 30_000;
+const RECORD_LIMIT_MS = 30_000;
 
-export type CapturedAudio = {
+type CapturedAudio = {
   samples: Float32Array;
   sampleRate: number;
   /** Vrai quand l’enregistrement s’est arrêté tout seul à la limite. */
@@ -62,7 +62,6 @@ export async function recordPcm(
   context: AudioContext,
   stream: MediaStream,
   signal: AbortSignal,
-  maxMs = RECORD_LIMIT_MS,
 ): Promise<CapturedAudio> {
   const chunks: Float32Array[] = [];
   let release = () => {};
@@ -81,7 +80,7 @@ export async function recordPcm(
     }
     if (signal.aborted || context.state !== "running")
       return captured(chunks, context, false);
-    const limited = await waitForStop(signal, maxMs);
+    const limited = await waitForStop(signal, RECORD_LIMIT_MS);
     return captured(chunks, context, limited);
   } finally {
     release();
@@ -253,8 +252,8 @@ export function resampleTo16k(
 
 const AUDIBLE_RMS = 0.004;
 
-/** Niveau RMS. Les tranches courtes restent mesurables, contrairement à isAudible. */
-export function signalLevel(samples: Float32Array): number {
+/** Niveau RMS, échantillonné pour rester rapide sur une prise longue. */
+function signalLevel(samples: Float32Array): number {
   if (samples.length === 0) return 0;
   const step = Math.max(1, Math.floor(samples.length / 8_000));
   let sum = 0;

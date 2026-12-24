@@ -40,7 +40,7 @@ function preferredNamed<T extends NamedVoice>(
 }
 
 /** Préfère une voix de femme. Ne prend pas la première voix fr-FR, souvent Eddy ou Thomas. */
-export function preferredFrenchVoice<T extends NamedVoice>(
+function preferredFrenchVoice<T extends NamedVoice>(
   voices: readonly T[],
 ): T | undefined {
   return preferredNamed(voices, FEMALE_FRENCH_NAMES);

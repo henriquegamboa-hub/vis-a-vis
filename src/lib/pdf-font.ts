@@ -1,3 +1,8 @@
+import newsreaderLatin from "@fontsource/newsreader/files/newsreader-latin-400-normal.woff?url";
+import newsreaderLatinExt from "@fontsource/newsreader/files/newsreader-latin-ext-400-normal.woff?url";
+import sourceSansLatin from "@fontsource/source-sans-3/files/source-sans-3-latin-500-normal.woff?url";
+import sourceSansLatinExt from "@fontsource/source-sans-3/files/source-sans-3-latin-ext-500-normal.woff?url";
+
 export type PdfFont = {
   name: string;
   unitsPerEm: number;
@@ -19,11 +24,6 @@ export type UiFonts = {
   serif: FontFace;
   sans: FontFace;
 };
-
-import newsreaderLatin from "@fontsource/newsreader/files/newsreader-latin-400-normal.woff?url";
-import newsreaderLatinExt from "@fontsource/newsreader/files/newsreader-latin-ext-400-normal.woff?url";
-import sourceSansLatin from "@fontsource/source-sans-3/files/source-sans-3-latin-500-normal.woff?url";
-import sourceSansLatinExt from "@fontsource/source-sans-3/files/source-sans-3-latin-ext-500-normal.woff?url";
 
 let fontsPromise: Promise<UiFonts> | null = null;
 

@@ -13,7 +13,7 @@ function microphoneDeniedMessage(): string {
   return "Le micro est refusé. Autorisez-le pour ce site : cadenas dans la barre d’adresse, Microphone, puis réessayez.";
 }
 
-/** Whisper base, multilingue, quantifié q8. Premier chargement d’environ 81 Mo. */
+/** Whisper base, multilingue, quantifié q8. Téléchargé au premier usage. */
 const MODEL_ID = "onnx-community/whisper-base";
 
 type Transcriber = AutomaticSpeechRecognitionPipeline;
@@ -104,16 +104,20 @@ async function loadModel(): Promise<Transcriber> {
   return model;
 }
 
-/** Télécharge et garde le modèle. Les appels suivants réutilisent le même chargement. */
-export function ensureLocalModel(onProgress: (ratio: number) => void): Promise<void> {
-  listeners.add(onProgress);
+function rememberModel(): Promise<Transcriber> {
   if (!loading) {
     loading = loadModel().catch((error: unknown) => {
       loading = null;
       throw error;
     });
   }
-  return loading.then(
+  return loading;
+}
+
+/** Télécharge et garde le modèle. Les appels suivants réutilisent le même chargement. */
+export function ensureLocalModel(onProgress: (ratio: number) => void): Promise<void> {
+  listeners.add(onProgress);
+  return rememberModel().then(
     () => {
       listeners.delete(onProgress);
     },
@@ -127,7 +131,7 @@ export function ensureLocalModel(onProgress: (ratio: number) => void): Promise<v
 /** Reconnaissance dans l’application. L’audio n’est pas envoyé. Chaîne vide si rien d’audible. */
 export async function transcribeFrench(samples: Float32Array, sampleRate: number): Promise<string> {
   if (!isAudible(samples, sampleRate)) return "";
-  const transcriber = await loadModelCached();
+  const transcriber = await rememberModel();
   const audio = resampleTo16k(samples, sampleRate);
   const output = await transcriber(audio, { language: "french", task: "transcribe" });
   return cleanTranscript(output.text ?? "");
@@ -139,14 +143,6 @@ function cleanTranscript(text: string): string {
   if (!cleaned || /^[\s.….,!?;:'"«»\-–—()]+$/.test(cleaned)) return "";
   if (/^\[(?:blank|silence|musique|music|bruit|applaudissements)[^\]]*\]$/i.test(cleaned)) return "";
   return cleaned;
-}
-
-function loadModelCached(): Promise<Transcriber> {
-  if (!loading) loading = loadModel().catch((error: unknown) => {
-    loading = null;
-    throw error;
-  });
-  return loading;
 }
 
 export function localFailureMessage(error: unknown): string {

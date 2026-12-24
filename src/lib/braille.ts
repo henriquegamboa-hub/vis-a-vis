@@ -1,14 +1,11 @@
 import { parseTextTable } from "@/lib/text-table";
 
-export type SignGroup = "lettre" | "accent" | "chiffre" | "signe";
-
 export type Sign = {
   dots: number[];
   char: string;
-  group: SignGroup;
 };
 
-export type ChordHit = {
+type ChordHit = {
   char: string;
   dots: number[];
 };
@@ -46,18 +43,11 @@ function readTable(path: string): string {
   return source;
 }
 
-function signGroup(char: string): SignGroup {
-  if (/^\p{Nd}$/u.test(char)) return "chiffre";
-  if (/^[A-Za-z]$/.test(char)) return "lettre";
-  if (/^\p{L}$/u.test(char)) return "accent";
-  return "signe";
-}
-
 function compileTable(path: string): BrailleCatalog {
   const parsed = parseTextTable(readTable(path), path, readTable);
   const signs: Sign[] = parsed.entries
     .filter((entry) => entry.show && entry.dots.length > 0)
-    .map((entry) => ({ dots: entry.dots, char: entry.char, group: signGroup(entry.char) }));
+    .map((entry) => ({ dots: entry.dots, char: entry.char }));
   const signOf = new Map(signs.map((sign) => [sign.char, sign]));
   const byKey = new Map<string, Sign>();
   const byChar = new Map<string, number[]>();
@@ -119,15 +109,15 @@ compiled.sort((a, b) => {
 export const BRAILLE_TABLES: BrailleCatalog[] = compiled;
 
 /** Positions physiques, rangée d’appui, comme une machine Perkins. */
-export const CHORD_KEYS: { code: string; qwerty: string; azerty: string; dot: number }[] = [
-  { code: "KeyA", qwerty: "A", azerty: "Q", dot: 7 },
-  { code: "KeyS", qwerty: "S", azerty: "S", dot: 3 },
-  { code: "KeyD", qwerty: "D", azerty: "D", dot: 2 },
-  { code: "KeyF", qwerty: "F", azerty: "F", dot: 1 },
-  { code: "KeyJ", qwerty: "J", azerty: "J", dot: 4 },
-  { code: "KeyK", qwerty: "K", azerty: "K", dot: 5 },
-  { code: "KeyL", qwerty: "L", azerty: "L", dot: 6 },
-  { code: "Semicolon", qwerty: ";", azerty: "M", dot: 8 },
+export const CHORD_KEYS: { code: string; qwerty: string; dot: number }[] = [
+  { code: "KeyA", qwerty: "A", dot: 7 },
+  { code: "KeyS", qwerty: "S", dot: 3 },
+  { code: "KeyD", qwerty: "D", dot: 2 },
+  { code: "KeyF", qwerty: "F", dot: 1 },
+  { code: "KeyJ", qwerty: "J", dot: 4 },
+  { code: "KeyK", qwerty: "K", dot: 5 },
+  { code: "KeyL", qwerty: "L", dot: 6 },
+  { code: "Semicolon", qwerty: ";", dot: 8 },
 ];
 
 export const CODE_TO_DOT: Record<string, number> = Object.fromEntries(

@@ -6,9 +6,9 @@ import {
   transcribeFrench,
 } from "@/lib/voice-local";
 
-export type VoicePhase = "idle" | "loading" | "listening" | "transcribing";
+type VoicePhase = "idle" | "loading" | "listening" | "transcribing";
 
-export type VoiceDraft = {
+type VoiceDraft = {
   read(): string;
   write(value: string): void;
 };
