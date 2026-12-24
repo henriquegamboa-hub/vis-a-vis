@@ -1,6 +1,6 @@
 # name FFG
 # Table de caractères BRLTTY (.ttb), UTF-8.
-# Vis-à-vis charge ce fichier au démarrage. Remplacer ce fichier, puis relancer le serveur.
+# Table sélectionnable. Igel reste celle du démarrage.
 # Une ligne « char » associe un caractère à ses points, de 1 à 8.
 
 char a (1568)

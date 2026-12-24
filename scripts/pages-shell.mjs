@@ -9,12 +9,7 @@ import { access, copyFile, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname, join } from "node:path";
 
-const CANDIDATES = [
-  "dist/client/index.html",
-  "dist/client/_shell.html",
-  ".output/public/index.html",
-  ".output/public/_shell.html",
-];
+const CANDIDATES = ["dist/client/index.html", "dist/client/_shell.html"];
 
 export async function publishPagesShell() {
   for (const file of CANDIDATES) {

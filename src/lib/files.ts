@@ -11,15 +11,6 @@ export type ConversationTurn = {
   cells: FileCell[] | null;
 };
 
-export function cellsOf(text: string): string[] {
-  return [...text.normalize("NFC")];
-}
-
-export function pointsCode(dots: number[] | null): string {
-  if (!dots || dots.length === 0) return "—";
-  return [...dots].sort((a, b) => a - b).join("-");
-}
-
 export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

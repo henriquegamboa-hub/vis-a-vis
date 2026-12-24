@@ -458,9 +458,8 @@ function assemblePdf(
     return objects.length;
   };
 
-  const catalogId = add("<< /Type /Catalog /Pages 2 0 R >>");
+  add("<< /Type /Catalog /Pages 2 0 R >>");
   const pagesId = add("<< /Type /Pages /Kids [] /Count 0 >>");
-  void catalogId;
 
   const pageIds: number[] = [];
   const contentIds: number[] = [];
