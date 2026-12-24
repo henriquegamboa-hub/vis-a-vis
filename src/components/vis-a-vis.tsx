@@ -1708,6 +1708,9 @@ export function VisAVis() {
                   >
                     À propos
                   </h2>
+                  <p className="mt-2 text-sm text-muted">
+                    v{__APP_VERSION__} ({__GIT_COMMIT__}) · {__BUILD_DATE__}
+                  </p>
                   <div className="mt-4 flex flex-col gap-3 text-base leading-relaxed">
                     <p>
                       Vis-à-vis fait se répondre un clavier et une saisie
@@ -1723,9 +1726,6 @@ export function VisAVis() {
                       de cellules et renvoie les touches.
                     </p>
                   </div>
-                  <p className="mt-4 text-sm text-muted">
-                    v{__APP_VERSION__} ({__GIT_COMMIT__})
-                  </p>
                 </DocButton>
                 <DocButton
                   label="Utilisation"

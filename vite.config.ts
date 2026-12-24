@@ -24,6 +24,14 @@ function gitCommit(): string {
   }
 }
 
+/** Date du build (JJ/MM/AAAA, heure du Luxembourg), affichée dans « À propos ». */
+const buildDate = new Intl.DateTimeFormat("fr-FR", {
+  timeZone: "Europe/Luxembourg",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+}).format(new Date());
+
 /**
  * GitHub Pages project sites are served under `/<repo>/`. Vite wants a trailing
  * slash. An empty BASE_PATH (user site or custom domain) stays at the origin.
@@ -45,6 +53,7 @@ export default defineConfig(({ command, mode }) => {
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
       __GIT_COMMIT__: JSON.stringify(gitCommit()),
+      __BUILD_DATE__: JSON.stringify(buildDate),
     },
     base: isPages ? pagesBasePath() : "/",
     server: {
